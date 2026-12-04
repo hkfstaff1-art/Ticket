@@ -24,6 +24,11 @@ final class Api
             ['GET', '#^/api/me$#', 'me'],
             ['PATCH', '#^/api/me$#', 'updateMe'],
             ['POST', '#^/api/me/password$#', 'changePassword'],
+            ['PUT', '#^/api/me/avatar$#', 'putMyAvatar'],
+            ['DELETE', '#^/api/me/avatar$#', 'deleteMyAvatar'],
+            ['GET', '#^/api/avatars/(\d+)$#', 'getAvatar'],
+            ['PUT', '#^/api/users/(\d+)/avatar$#', 'putUserAvatar'],
+            ['DELETE', '#^/api/users/(\d+)/avatar$#', 'deleteUserAvatar'],
             ['PUT', '#^/api/settings$#', 'saveSettings'],
             ['POST', '#^/api/tickets$#', 'createTicket'],
             ['GET', '#^/api/tickets$#', 'listTickets'],
@@ -94,7 +99,8 @@ final class Api
     private static function me(): array
     {
         Auth::require();
-        $u = Db::one('SELECT id, username, display_name, role, phone, created_at, last_login_at FROM users WHERE id = ?', [Auth::$user['id']]);
+        $u = Db::one('SELECT u.id, u.username, u.display_name, u.role, u.phone, u.created_at, u.last_login_at, a.version AS avatar_v
+            FROM users u LEFT JOIN avatars a ON a.user_id = u.id WHERE u.id = ?', [Auth::$user['id']]);
         $u['id'] = (int) $u['id'];
         return [
             'user' => $u, 'rights' => Auth::rights(), 'settings' => Db::settings(), 'payment_methods' => self::PAYMENT_METHODS,
@@ -114,6 +120,83 @@ final class Api
         Db::run('UPDATE users SET display_name = ?, username = ?, phone = ? WHERE id = ?', [$display, $username, $phone, $me['id']]);
         Auth::audit('profil.modifie', 'info', null, self::diff($me, ['display_name' => $display, 'username' => $username, 'phone' => $phone]));
         return self::me();
+    }
+
+    // ============================================================ Photos de profil
+    private const AVATAR_MAX = 300_000;
+    private const AVATAR_TYPES = [IMAGETYPE_JPEG => 'image/jpeg', IMAGETYPE_PNG => 'image/png', IMAGETYPE_WEBP => 'image/webp'];
+
+    /** Le corps de la requête est l'image elle-même ; son vrai format est vérifié (pas seulement l'en-tête). */
+    private static function saveAvatar(int $userId): array
+    {
+        $raw = (string) file_get_contents('php://input', false, null, 0, self::AVATAR_MAX + 1);
+        if ($raw === '') {
+            throw new HttpError(400, 'Aucune image reçue');
+        }
+        if (strlen($raw) > self::AVATAR_MAX) {
+            throw new HttpError(413, 'Image trop lourde (300 Ko maximum)');
+        }
+        $info = @getimagesizefromstring($raw);
+        $mime = $info ? (self::AVATAR_TYPES[$info[2]] ?? null) : null;
+        if ($mime === null || $info[0] < 16 || $info[1] < 16 || $info[0] > 2048 || $info[1] > 2048) {
+            throw new HttpError(400, 'Format non accepté : photo JPEG, PNG ou WebP');
+        }
+        $version = substr(hash('sha256', $raw), 0, 12);
+        $st = Db::pdo()->prepare('INSERT INTO avatars(user_id, mime, data, version) VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET mime = excluded.mime, data = excluded.data, version = excluded.version');
+        $st->bindValue(1, $userId, PDO::PARAM_INT);
+        $st->bindValue(2, $mime);
+        $st->bindValue(3, $raw, PDO::PARAM_LOB);
+        $st->bindValue(4, $version);
+        $st->execute();
+        return ['ok' => true, 'avatar_v' => $version];
+    }
+
+    private static function putMyAvatar(): array
+    {
+        Auth::require();
+        $r = self::saveAvatar((int) Auth::$user['id']);
+        Auth::audit('profil.photo');
+        return $r;
+    }
+
+    private static function deleteMyAvatar(): array
+    {
+        Auth::require();
+        Db::run('DELETE FROM avatars WHERE user_id = ?', [Auth::$user['id']]);
+        Auth::audit('profil.photo', 'info', null, ['photo' => 'retirée']);
+        return ['ok' => true, 'avatar_v' => null];
+    }
+
+    private static function putUserAvatar(int $id): array
+    {
+        Auth::require('users');
+        $u = Db::one('SELECT username FROM users WHERE id = ?', [$id]) ?? throw new HttpError(404, 'Utilisateur introuvable');
+        $r = self::saveAvatar($id);
+        Auth::audit('utilisateur.photo', 'info', null, ['membre' => $u['username']]);
+        return $r;
+    }
+
+    private static function deleteUserAvatar(int $id): array
+    {
+        Auth::require('users');
+        $u = Db::one('SELECT username FROM users WHERE id = ?', [$id]) ?? throw new HttpError(404, 'Utilisateur introuvable');
+        Db::run('DELETE FROM avatars WHERE user_id = ?', [$id]);
+        Auth::audit('utilisateur.photo', 'info', null, ['membre' => $u['username'], 'photo' => 'retirée']);
+        return ['ok' => true, 'avatar_v' => null];
+    }
+
+    /** Photo servie uniquement aux membres connectés ; l'URL contient la version (?v=) donc mise en cache privée. */
+    private static function getAvatar(int $id): never
+    {
+        Auth::require();
+        $a = Db::one('SELECT mime, data FROM avatars WHERE user_id = ?', [$id]) ?? throw new HttpError(404, 'Pas de photo');
+        header('Content-Type: ' . $a['mime']);
+        header('Content-Length: ' . strlen($a['data']));
+        header('Cache-Control: private, max-age=2592000, immutable');
+        header('Content-Disposition: inline');
+        echo $a['data'];
+        exit;
     }
 
     private static function validUsername(mixed $v, ?int $exceptId = null): string
@@ -582,6 +665,7 @@ final class Api
         Auth::require('users');
         return ['users' => array_map(fn ($u) => ['id' => (int) $u['id'], 'active' => (int) $u['active'], 'sold' => (int) $u['sold'], 'admitted' => (int) $u['admitted']] + $u,
             Db::all('SELECT u.id, u.username, u.display_name, u.role, u.phone, u.active, u.created_at, u.last_login_at,
+                (SELECT version FROM avatars WHERE user_id = u.id) AS avatar_v,
                 (SELECT COUNT(*) FROM tickets t WHERE t.created_by = u.id) AS sold,
                 (SELECT COALESCE(SUM(count),0) FROM checkins c WHERE c.user_id = u.id) AS admitted
                 FROM users u ORDER BY u.active DESC, u.role, u.display_name'))];

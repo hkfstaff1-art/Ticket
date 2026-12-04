@@ -7,7 +7,7 @@ const modalRoot = document.getElementById('modal-root');
 
 const ACTIONS = {
   login: 'Connexion', logout: 'Déconnexion', 'login.echec': 'Échec de connexion', 'login.bloque': 'Connexion bloquée (trop d’essais)',
-  'motdepasse.change': 'Mot de passe changé', 'parametres.modifies': 'Paramètres modifiés', 'profil.modifie': 'Profil modifié',
+  'motdepasse.change': 'Mot de passe changé', 'parametres.modifies': 'Paramètres modifiés', 'profil.modifie': 'Profil modifié', 'profil.photo': 'Photo de profil changée', 'utilisateur.photo': 'Photo d’un membre changée',
   'ticket.cree': 'Ticket créé', 'ticket.telecharge': 'Ticket envoyé / téléchargé', 'ticket.annule': 'Ticket annulé', 'ticket.retabli': 'Ticket rétabli',
   'ticket.modifie': 'Ticket modifié', 'ticket.reference_deja_utilisee': 'Référence de paiement réutilisée',
   'scan.ok': 'Scan : valide', 'scan.deja_utilise': 'Scan : DÉJÀ UTILISÉ', 'scan.faux_ticket': 'Scan : FAUX TICKET',
@@ -74,11 +74,13 @@ function renderChrome() {
 function renderMe() {
   const me = state.me;
   document.getElementById('me').innerHTML = `
-    <a class="me-link" href="#/profil"><div class="avatar">${h(me.display_name.slice(0, 1).toUpperCase())}</div>
+    <a class="me-link" href="#/profil">${avatarHtml(me)}
     <div><div class="me-name">${h(me.display_name)}</div><div class="me-role">${h(ROLE_LABEL[me.role])} · mon profil</div></div></a>
     <button id="logout" title="Se déconnecter" aria-label="Se déconnecter">${ICONS.logout}</button>`;
   document.getElementById('logout').onclick = logout;
-  document.getElementById('top-avatar').textContent = me.display_name.slice(0, 1).toUpperCase();
+  const top = document.getElementById('top-avatar');
+  if (me.avatar_v) top.innerHTML = `<img src="/api/avatars/${me.id}?v=${encodeURIComponent(me.avatar_v)}" alt="">`;
+  else top.textContent = me.display_name.slice(0, 1).toUpperCase();
 }
 
 async function logout() {
@@ -176,6 +178,64 @@ const modalHead = (title) => `<div class="modal-head"><h2>${title}</h2><button c
 
 /** Affiche une erreur dans le bandeau d'un formulaire. */
 function formError(el, msg) { el.textContent = msg; el.classList.remove('hidden'); }
+
+/**
+ * Choisir une photo (galerie ou appareil photo), la recadrer en carré 320 × 320 et la compresser en JPEG
+ * directement sur le téléphone : l'envoi pèse ~20 Ko, même depuis une photo de 5 Mo.
+ */
+function pickPhoto() {
+  return new Promise((resolve, reject) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.onchange = () => {
+      const file = input.files && input.files[0];
+      if (!file) return resolve(null);
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const size = 320;
+        const side = Math.min(img.naturalWidth, img.naturalHeight);
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, size, size);
+        ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+        URL.revokeObjectURL(url);
+        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Image illisible'))), 'image/jpeg', 0.85);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Ce fichier n’est pas une image lisible')); };
+      img.src = url;
+    };
+    input.click();
+  });
+}
+
+/** Bloc photo (aperçu + Changer / Retirer). `endpoint` : /api/me/avatar ou /api/users/:id/avatar */
+function photoEditor(container, user, endpoint, onChange) {
+  const draw = () => {
+    container.innerHTML = `${avatarHtml(user)}<div><div class="btns">
+      <button type="button" class="btn btn-ghost btn-sm" data-pick>${ICONS.camera} ${user.avatar_v ? 'Changer la photo' : 'Ajouter une photo'}</button>
+      ${user.avatar_v ? '<button type="button" class="btn btn-ghost btn-sm" data-del>Retirer</button>' : ''}</div>
+      <span class="hint muted">Photo carrée, recadrée automatiquement.</span></div>`;
+    container.querySelector('[data-pick]').onclick = async () => {
+      try {
+        const blob = await pickPhoto();
+        if (!blob) return;
+        const r = await api(endpoint, { method: 'PUT', body: blob });
+        user.avatar_v = r.avatar_v; draw(); onChange && onChange(); toast('Photo enregistrée');
+      } catch (ex) { toast(ex.message, true); }
+    };
+    const del = container.querySelector('[data-del]');
+    if (del) del.onclick = async () => {
+      if (!confirm('Retirer la photo ?')) return;
+      try { await api(endpoint, { method: 'DELETE' }); user.avatar_v = null; draw(); onChange && onChange(); }
+      catch (ex) { toast(ex.message, true); }
+    };
+  };
+  draw();
+}
 
 /** Modale « Modifier le ticket » : corrections de saisie. Le type, le code et le N° sont signés dans le QR : jamais modifiables. */
 function editTicketModal(t, onSaved) {
@@ -522,9 +582,9 @@ async function pageTeam() {
           <div class="field"><label for="uu">Identifiant de connexion</label><input class="input" id="uu" maxlength="30" required autocapitalize="none" placeholder="ex. koffi"></div>
           <div class="field"><label for="up">Téléphone</label><input class="input" id="up" type="tel" maxlength="20" placeholder="Facultatif"></div>
           <div class="field"><label for="ur">Rôle</label><select class="input" id="ur">
-            <option value="agent">Agent de contrôle — scanne les tickets à l'entrée</option>
-            <option value="vendeur">Vendeur — génère et envoie les tickets</option>
-            <option value="admin">Admin — tous les droits</option></select></div>
+            <option value="agent">Agent de contrôle (scanner)</option>
+            <option value="vendeur">Vendeur (tickets)</option>
+            <option value="admin">Admin (tous les droits)</option></select></div>
           <button class="btn btn-block">Créer le compte</button>
           <p class="hint muted">Un mot de passe sûr est généré automatiquement et affiché une seule fois.</p></form></div>
       <div class="card"><h2>Rôles</h2><dl class="kv">
@@ -534,7 +594,7 @@ async function pageTeam() {
     </div>
     <div class="card mt"><div class="table-wrap"><table class="table"><thead><tr><th>Membre</th><th>Rôle</th><th>Activité</th><th>Dernière connexion</th><th></th></tr></thead><tbody>
       ${users.map((u) => `<tr data-id="${u.id}">
-        <td><b>${h(u.display_name)}</b><br><span class="muted">@${h(u.username)}${u.phone ? ` · ${h(u.phone)}` : ''}</span> ${u.active ? '' : '<span class="pill pill-bad">Désactivé</span>'}</td>
+        <td><div class="member">${avatarHtml(u)}<div><b>${h(u.display_name)}</b><br><span class="muted">@${h(u.username)}${u.phone ? ` · ${h(u.phone)}` : ''}</span> ${u.active ? '' : '<span class="pill pill-bad">Désactivé</span>'}</div></div></td>
         <td class="nowrap">${h(ROLE_LABEL[u.role])}</td>
         <td class="nowrap">${u.sold} vendu(s)<br><span class="muted">${u.admitted} entrée(s) validée(s)</span></td>
         <td class="nowrap">${fmtDate(u.last_login_at)}</td>
@@ -576,6 +636,7 @@ async function pageTeam() {
 function editMemberModal(u) {
   const self = u.id === state.me.id;
   const m = openModal(`${modalHead(`Modifier · ${h(u.display_name)}`)}
+    <div class="photo-edit" id="m-photo"></div>
     <form id="mf"><div id="mf-err" class="alert alert-error hidden"></div>
       <div class="field"><label for="m-name">Nom affiché *</label><input class="input" id="m-name" maxlength="50" required value="${h(u.display_name)}"></div>
       <div class="field"><label for="m-user">Identifiant de connexion *</label><input class="input" id="m-user" maxlength="30" required autocapitalize="none" value="${h(u.username)}"></div>
@@ -584,6 +645,11 @@ function editMemberModal(u) {
         ${Object.entries(ROLE_LABEL).map(([k, v]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
         <span class="hint">${self ? 'Vous ne pouvez pas changer votre propre rôle.' : 'Un changement de rôle déconnecte le membre (il se reconnecte avec ses nouveaux droits).'}</span></div>
       <button class="btn btn-block">Enregistrer</button></form>`, { small: true });
+  // La liste derrière la fenêtre se met à jour aussitôt avec la nouvelle photo
+  photoEditor(m.querySelector('#m-photo'), u, `/api/users/${u.id}/avatar`, async () => {
+    if (self) { await loadMe(); renderMe(); }
+    pageTeam();
+  });
   m.querySelector('#mf').onsubmit = async (e) => {
     e.preventDefault();
     const body = { display_name: m.querySelector('#m-name').value, username: m.querySelector('#m-user').value, phone: m.querySelector('#m-phone').value };
@@ -677,10 +743,10 @@ function pageProfile() {
     R.scan && ['/scan', 'scan', 'Contrôle d’entrée'],
   ].filter(Boolean);
   view.innerHTML = `
-    <div class="page-head"><div class="profile-head"><div class="avatar">${h(me.display_name.slice(0, 1).toUpperCase())}</div>
+    <div class="page-head"><div class="profile-head">${avatarHtml(me)}
       <div><h1>${h(me.display_name)}</h1><p>@${h(me.username)} · <b>${h(ROLE_LABEL[me.role])}</b></p></div></div></div>
     <div class="grid grid-2">
-      <form class="card" id="pf"><h2>Mes informations</h2><div id="pf-msg" class="alert hidden"></div>
+      <form class="card" id="pf"><h2>Mes informations</h2><div class="photo-edit" id="p-photo"></div><div id="pf-msg" class="alert hidden"></div>
         <div class="field"><label for="p-name">Nom affiché *</label><input class="input" id="p-name" maxlength="50" required value="${h(me.display_name)}"></div>
         <div class="field"><label for="p-user">Identifiant de connexion *</label><input class="input" id="p-user" maxlength="30" required autocapitalize="none" value="${h(me.username)}">
           <span class="hint">C'est ce que vous tapez pour vous connecter.</span></div>
@@ -706,6 +772,11 @@ function pageProfile() {
       </div><p class="hint muted" id="install-hint"></p></div>
     </div>`;
 
+  passwordToggles(view);
+  photoEditor(view.querySelector('#p-photo'), state.me, '/api/me/avatar', () => {
+    renderMe();
+    view.querySelector('.profile-head .avatar').outerHTML = avatarHtml(state.me);
+  });
   const show = (el, ok, text) => { el.className = 'alert ' + (ok ? 'alert-ok' : 'alert-error'); el.textContent = text; };
   view.querySelector('#pf').onsubmit = async (e) => {
     e.preventDefault();

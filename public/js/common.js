@@ -10,8 +10,9 @@ async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch(path, {
     method,
     credentials: 'same-origin',
-    headers: { 'X-Sesame': '1', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    // Un Blob (photo) part tel quel ; le reste en JSON
+    headers: { 'X-Sesame': '1', ...(body instanceof Blob ? { 'Content-Type': body.type } : body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    body: body instanceof Blob ? body : body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (res.status === 401 && !path.endsWith('/login')) {
     location.href = '/connexion';
@@ -95,6 +96,9 @@ const ICONS = {
   info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>',
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
   install: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 7v7M9 11l3 3 3-3M10 18h4"/></svg>',
+  eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  eyeOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.9 17.9A10.4 10.4 0 0 1 12 19c-6.4 0-10-7-10-7a18.5 18.5 0 0 1 5.1-5.9M9.9 5.2A9.6 9.6 0 0 1 12 5c6.4 0 10 7 10 7a18.6 18.6 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2M2 2l20 20"/></svg>',
+  camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>',
 };
 
@@ -114,3 +118,35 @@ async function promptInstall() {
 // Même marqueur de version que la page (?v=...) : un nouveau déploiement installe aussitôt le nouveau service worker.
 const ASSET_VERSION = new URL(document.currentScript ? document.currentScript.src : location.href).searchParams.get('v') || '';
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js' + (ASSET_VERSION ? '?v=' + ASSET_VERSION : '')).catch(() => {});
+
+// ------------------------------------------------------------------ Mot de passe : bouton afficher / cacher
+function passwordToggles(root = document) {
+  root.querySelectorAll('input[type=password]:not([data-eye])').forEach((input) => {
+    input.dataset.eye = '1';
+    const wrap = document.createElement('div');
+    wrap.className = 'pw-wrap';
+    input.replaceWith(wrap);
+    wrap.appendChild(input);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pw-eye';
+    const sync = () => {
+      const shown = input.type === 'text';
+      btn.innerHTML = shown ? ICONS.eyeOff : ICONS.eye;
+      btn.setAttribute('aria-label', shown ? 'Cacher le mot de passe' : 'Afficher le mot de passe');
+      btn.title = btn.getAttribute('aria-label');
+      btn.setAttribute('aria-pressed', String(shown));
+    };
+    btn.onclick = () => { input.type = input.type === 'password' ? 'text' : 'password'; sync(); input.focus(); };
+    // Le mot de passe est toujours re-masqué à l'envoi du formulaire
+    input.form && input.form.addEventListener('submit', () => { input.type = 'password'; sync(); });
+    sync();
+    wrap.appendChild(btn);
+  });
+}
+
+// ------------------------------------------------------------------ Photo de profil (ou initiale)
+function avatarHtml(u, extraClass = '') {
+  if (u && u.avatar_v) return `<img class="avatar ${extraClass}" src="/api/avatars/${Number(u.id)}?v=${encodeURIComponent(u.avatar_v)}" alt="">`;
+  return `<div class="avatar ${extraClass}">${h(((u && u.display_name) || '?').slice(0, 1).toUpperCase())}</div>`;
+}

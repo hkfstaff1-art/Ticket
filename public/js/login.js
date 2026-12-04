@@ -1,4 +1,5 @@
 'use strict';
+passwordToggles();
 document.getElementById('form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const err = document.getElementById('err');

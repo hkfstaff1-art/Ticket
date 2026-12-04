@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -314,4 +314,34 @@ test('les pages chargent JS et CSS avec un marqueur de version (anti-cache aprè
   const r = await new Client().req('GET', '/connexion');
   assert.match(r.data, /href="\/css\/sesame\.css\?v=[0-9a-f]{10}"/);
   assert.match(r.data, /src="\/js\/login\.js\?v=[0-9a-f]{10}"/);
+});
+
+test('photo de profil : vrai format vérifié, taille limitée, visible seulement connecté, droits respectés', async () => {
+  const png = readFileSync(join(ROOT, 'public/build/icons/icon-192.png'));
+  const put = (client, url, bytes, type) => fetch(BASE + url, {
+    method: 'PUT', headers: { 'X-Sesame': '1', 'Content-Type': type, Cookie: client.cookie }, body: bytes,
+  });
+  const r = await put(vendeur, '/api/me/avatar', png, 'image/png');
+  assert.equal(r.status, 200);
+  const v = (await r.json()).avatar_v;
+  const me = (await vendeur.req('GET', '/api/me')).data.user;
+  assert.equal(me.avatar_v, v);
+
+  const img = await fetch(`${BASE}/api/avatars/${me.id}?v=${v}`, { headers: { Cookie: agent.cookie } });
+  assert.equal(img.status, 200);
+  assert.equal(img.headers.get('content-type'), 'image/png');
+  assert.ok(Buffer.from(await img.arrayBuffer()).equals(png));
+  assert.equal((await fetch(`${BASE}/api/avatars/${me.id}`)).status, 401);
+
+  // Faux fichier image (texte / script déguisé) et fichier trop lourd refusés
+  assert.equal((await put(vendeur, '/api/me/avatar', Buffer.from('<script>alert(1)</script>'), 'image/jpeg')).status, 400);
+  assert.equal((await put(vendeur, '/api/me/avatar', Buffer.concat([png, Buffer.alloc(310_000)]), 'image/png')).status, 413);
+
+  // Un vendeur ne change pas la photo d'un autre ; l'admin oui
+  assert.equal((await put(vendeur, `/api/users/${me.id}/avatar`, png, 'image/png')).status, 403);
+  assert.equal((await put(admin, `/api/users/${me.id}/avatar`, png, 'image/png')).status, 200);
+  assert.ok((await admin.req('GET', '/api/users')).data.users.find((u) => u.id === me.id).avatar_v);
+
+  assert.equal((await vendeur.req('DELETE', '/api/me/avatar')).status, 200);
+  assert.equal((await vendeur.req('GET', '/api/me')).data.user.avatar_v, null);
 });

@@ -38,7 +38,7 @@ final class Db
         return $pdo;
     }
 
-    private const SCHEMA_VERSION = 2;
+    private const SCHEMA_VERSION = 3;
 
     public static function migrate(bool $force = false): void
     {
@@ -114,6 +114,13 @@ CREATE TABLE IF NOT EXISTS audit (
 );
 CREATE INDEX IF NOT EXISTS ix_audit_at ON audit(at);
 CREATE INDEX IF NOT EXISTS ix_audit_level ON audit(level);
+-- v3 : photos de profil (petites images JPEG/PNG/WebP, 300 Ko max)
+CREATE TABLE IF NOT EXISTS avatars (
+  user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  mime       TEXT NOT NULL,
+  data       BLOB NOT NULL,
+  version    TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS rate_limits (k TEXT PRIMARY KEY, n INTEGER NOT NULL, reset_at INTEGER NOT NULL);
 SQL);
         $ins = self::pdo()->prepare('INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)');

@@ -42,7 +42,7 @@ Après la première connexion :
 ### Sur téléphone : une application
 
 Sésame s'installe comme une application (menu du navigateur → « Installer l'application », ou sur iPhone : Partager → « Sur l'écran d'accueil »).
-Menu en bas : Accueil · Tickets · **Contrôle** (gros bouton central) · Vendre · Profil. Chaque membre (admin, vendeur, agent) a son profil : nom, identifiant, téléphone, mot de passe. La page **À propos** affiche la version.
+Menu en bas : Accueil · Tickets · **Contrôle** (gros bouton central) · Vendre · Profil. Chaque membre (admin, vendeur, agent) a son profil : photo, nom, identifiant, téléphone, mot de passe (avec bouton afficher / cacher). La page **À propos** affiche la version.
 
 ### Où sont les données ?
 
