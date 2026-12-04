@@ -1,0 +1,30 @@
+{
+  "name": "sesame-hkf",
+  "version": "1.0.0",
+  "description": "Sésame by HKF — génération et contrôle de tickets sécurisés (PHP 8.4 + SQLite ; Node sert uniquement au build et aux tests)",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "npm run build && php -S localhost:8000 -t public public/index.php",
+    "test": "npm run build && node --test test/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hkfstaff1-art/Ticket.git"
+  },
+  "license": "UNLICENSED",
+  "bugs": {
+    "url": "https://github.com/hkfstaff1-art/Ticket/issues"
+  },
+  "homepage": "https://github.com/hkfstaff1-art/Ticket#readme",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "devDependencies": {
+    "@resvg/resvg-wasm": "^2.6.2",
+    "esbuild": "^0.28.2",
+    "jsqr": "^1.4.0",
+    "qrcode": "^1.5.4"
+  },
+  "type": "module"
+}

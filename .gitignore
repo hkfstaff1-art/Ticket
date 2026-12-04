@@ -1,0 +1,12 @@
+node_modules/
+/storage/*
+!/storage/.gitignore
+/public/build/
+/public/vendor/
+.env
+*.log
+# Ancienne version Node (locale)
+/data/
+
+# Guide interne HKF (contient les accès serveur) : ne jamais publier
+/DEPLOIEMENT_AUTOMATIQUE.md

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Connexion — Sésame by HKF</title>
+  <link rel="icon" href="/img/logo-sesame.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/sesame.css">
+</head>
+<body>
+  <main class="login">
+    <section class="login-art">
+      <div class="brand">
+        <img src="/img/logo-sesame.svg" alt="">
+        <div><div class="brand-name">Sésame</div><div class="brand-sub">by HKF Staff</div></div>
+      </div>
+      <div>
+        <h1>La billetterie qui ne laisse passer <span>que les vrais.</span></h1>
+        <p>Générez des tickets signés et infalsifiables, envoyez-les en un geste et contrôlez l'entrée avec un simple téléphone : chaque ticket ne passe qu'une seule fois.</p>
+      </div>
+      <img class="mascot" src="/img/mascotte/02_salut.svg" alt="Mascotte HKF qui salue">
+    </section>
+    <section class="login-form">
+      <form class="login-card" id="form" autocomplete="on">
+        <h2>Connexion</h2>
+        <p class="muted">Accès réservé à l'équipe HKF.</p>
+        <div id="err" class="alert alert-error hidden" role="alert"></div>
+        <div class="field">
+          <label for="u">Identifiant</label>
+          <input class="input" id="u" name="username" autocomplete="username" autocapitalize="none" required>
+        </div>
+        <div class="field">
+          <label for="p">Mot de passe</label>
+          <input class="input" id="p" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <button class="btn btn-block" id="go" type="submit">Se connecter</button>
+      </form>
+    </section>
+  </main>
+  <script src="/js/common.js"></script>
+  <script src="/js/login.js"></script>
+</body>
+</html>

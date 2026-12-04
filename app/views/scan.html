@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#002946">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Contrôle d'entrée — Sésame</title>
+  <link rel="icon" href="/img/logo-sesame.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/sesame.css">
+</head>
+<body class="scan-body">
+  <div class="scan">
+    <header class="scan-top">
+      <a class="scan-icon-btn hidden" id="back" href="/app" aria-label="Retour à l'administration"></a>
+      <span class="brand"><img src="/img/logo-sesame.svg" alt=""><span class="brand-name">Sésame</span></span>
+      <div class="scan-count" aria-live="polite"><b id="c-inside">0</b> / <span id="c-expected">0</span> entrés<br>vous : <span id="c-mine">0</span></div>
+    </header>
+    <div class="scan-view">
+      <video id="video" playsinline muted></video>
+      <div class="scan-frame"><div class="scan-corners"><i></i><i></i><i></i><i></i></div></div>
+      <div class="scan-hint" id="hint">Placez le QR code du ticket dans le cadre</div>
+      <div class="scan-msg hidden" id="cam-msg"></div>
+    </div>
+    <footer class="scan-bottom">
+      <button class="btn btn-ghost btn-outline-white" id="manual-btn"></button>
+      <button class="scan-icon-btn" id="torch" aria-label="Lampe" title="Lampe" hidden></button>
+      <button class="scan-icon-btn" id="auto" aria-pressed="false" title="Entrée automatique"></button>
+      <button class="scan-icon-btn" id="logout" aria-label="Se déconnecter" title="Se déconnecter"></button>
+    </footer>
+  </div>
+  <div id="result-root"></div>
+  <canvas id="canvas" hidden></canvas>
+  <script src="/vendor/jsQR.js"></script>
+  <script src="/js/common.js"></script>
+  <script src="/js/scan.js"></script>
+</body>
+</html>

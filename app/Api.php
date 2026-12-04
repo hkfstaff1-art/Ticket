@@ -1,0 +1,567 @@
+<?php
+declare(strict_types=1);
+
+/** Routes de l'API Sésame. */
+final class Api
+{
+    public const PAYMENT_METHODS = [
+        'especes' => 'Espèces',
+        'mtn_momo' => 'MTN MoMo',
+        'moov_money' => 'Moov Money',
+        'celtiis_cash' => 'Celtiis Cash',
+        'virement' => 'Virement',
+        'autre' => 'Autre',
+    ];
+    private const ROLES = ['admin', 'vendeur', 'agent'];
+    private const TICKET_SELECT = 'SELECT t.*, u.display_name AS created_by_name, rv.display_name AS revoked_by_name
+        FROM tickets t JOIN users u ON u.id = t.created_by LEFT JOIN users rv ON rv.id = t.revoked_by';
+
+    public static function dispatch(string $method, string $path): never
+    {
+        $routes = [
+            ['POST', '#^/api/login$#', 'login'],
+            ['POST', '#^/api/logout$#', 'logout'],
+            ['GET', '#^/api/me$#', 'me'],
+            ['POST', '#^/api/me/password$#', 'changePassword'],
+            ['PUT', '#^/api/settings$#', 'saveSettings'],
+            ['POST', '#^/api/tickets$#', 'createTicket'],
+            ['GET', '#^/api/tickets$#', 'listTickets'],
+            ['GET', '#^/api/tickets/export\.csv$#', 'exportCsv'],
+            ['GET', '#^/api/tickets/(\d+)$#', 'showTicket'],
+            ['POST', '#^/api/tickets/(\d+)/downloaded$#', 'downloaded'],
+            ['POST', '#^/api/tickets/(\d+)/revoke$#', 'revoke'],
+            ['POST', '#^/api/tickets/(\d+)/restore$#', 'restore'],
+            ['POST', '#^/api/scan/verify$#', 'verify'],
+            ['POST', '#^/api/scan/checkin$#', 'checkin'],
+            ['GET', '#^/api/scan/stats$#', 'scanStats'],
+            ['GET', '#^/api/stats$#', 'stats'],
+            ['GET', '#^/api/users$#', 'listUsers'],
+            ['POST', '#^/api/users$#', 'createUser'],
+            ['PATCH', '#^/api/users/(\d+)$#', 'updateUser'],
+            ['POST', '#^/api/users/(\d+)/reset-password$#', 'resetPassword'],
+            ['GET', '#^/api/audit$#', 'audit'],
+            ['GET', '#^/api/health$#', 'health'],
+        ];
+        foreach ($routes as [$m, $re, $fn]) {
+            if (preg_match($re, $path, $mm)) {
+                if ($m !== $method) {
+                    continue;
+                }
+                $args = array_map('intval', array_slice($mm, 1));
+                Http::json(self::$fn(...$args));
+            }
+        }
+        throw new HttpError(404, 'Route inconnue');
+    }
+
+    // ============================================================ Auth
+    private static function login(): array
+    {
+        $username = mb_strtolower(Http::str(Http::input('username'), 40));
+        $password = (string) (is_string(Http::input('password')) ? Http::input('password') : '');
+        $wait = Http::rateHit('ip:' . Http::ip(), 30, 900) ?: Http::rateHit('user:' . $username, 8, 900);
+        if ($wait) {
+            Auth::audit('login.bloque', 'warn', null, ['username' => $username]);
+            throw new HttpError(429, 'Trop de tentatives. Réessayez dans ' . (int) ceil($wait / 60) . ' min.');
+        }
+        $user = Db::one('SELECT * FROM users WHERE username = ?', [$username]);
+        $ok = Security::verifyPassword($password, $user['pass_hash'] ?? null);
+        if (!$user || !$ok || !$user['active']) {
+            Auth::audit('login.echec', 'warn', null, ['username' => $username]);
+            throw new HttpError(401, 'Identifiants incorrects');
+        }
+        Http::rateReset('user:' . $username);
+        if (password_needs_rehash($user['pass_hash'], defined('PASSWORD_ARGON2ID') ? PASSWORD_ARGON2ID : PASSWORD_BCRYPT)) {
+            Db::run('UPDATE users SET pass_hash = ? WHERE id = ?', [Security::hashPassword($password), $user['id']]);
+        }
+        Auth::login((int) $user['id']);
+        Db::run("UPDATE users SET last_login_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [$user['id']]);
+        Auth::audit('login', 'info', null, null, (int) $user['id']);
+        return ['ok' => true, 'role' => $user['role']];
+    }
+
+    private static function logout(): array
+    {
+        if (Auth::$user) {
+            Auth::audit('logout');
+        }
+        Auth::logout();
+        return ['ok' => true];
+    }
+
+    private static function me(): array
+    {
+        Auth::require();
+        return ['user' => Auth::$user, 'rights' => Auth::rights(), 'settings' => Db::settings(), 'payment_methods' => self::PAYMENT_METHODS];
+    }
+
+    private static function changePassword(): array
+    {
+        Auth::require();
+        $current = (string) Http::input('current');
+        $next = (string) Http::input('next');
+        $hash = Db::value('SELECT pass_hash FROM users WHERE id = ?', [Auth::$user['id']]);
+        if (!Security::verifyPassword($current, $hash ?: null)) {
+            throw new HttpError(400, 'Mot de passe actuel incorrect');
+        }
+        if (mb_strlen($next) < 8) {
+            throw new HttpError(400, 'Le nouveau mot de passe doit faire au moins 8 caractères');
+        }
+        Db::run('UPDATE users SET pass_hash = ? WHERE id = ?', [Security::hashPassword($next), Auth::$user['id']]);
+        Db::run('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', [Auth::$user['id'], Auth::$sessionHash]);
+        Auth::audit('motdepasse.change');
+        return ['ok' => true];
+    }
+
+    // ============================================================ Paramètres
+    private static function saveSettings(): array
+    {
+        Auth::require('settings');
+        $rules = [
+            'event_name' => [40, true, "Nom de l'événement"],
+            'event_tagline' => [60, false, 'Accroche'],
+            'organizer' => [30, true, 'Organisateur'],
+            'event_date' => [40, true, 'Date'],
+            'event_time' => [30, true, 'Heure'],
+            'event_place' => [40, true, 'Lieu'],
+            'currency' => [8, true, 'Devise'],
+        ];
+        $body = Http::body();
+        $changes = [];
+        foreach ($rules as $k => [$max, $req, $label]) {
+            if (array_key_exists($k, $body)) {
+                $changes[$k] = Http::str($body[$k], $max, $req, $label);
+            }
+        }
+        foreach (['price_solo', 'price_couple'] as $k) {
+            if (array_key_exists($k, $body)) {
+                $n = $body[$k];
+                if (!is_int($n) || $n < 0 || $n > 10_000_000) {
+                    throw new HttpError(400, 'Prix invalide');
+                }
+                $changes[$k] = (string) $n;
+            }
+        }
+        if (array_key_exists('sales_open', $body)) {
+            $changes['sales_open'] = $body['sales_open'] ? '1' : '0';
+        }
+        Db::tx(function () use ($changes) {
+            foreach ($changes as $k => $v) {
+                Db::run('UPDATE settings SET value = ? WHERE key = ?', [$v, $k]);
+            }
+        });
+        Auth::audit('parametres.modifies', 'info', null, $changes);
+        return ['settings' => Db::settings()];
+    }
+
+    // ============================================================ Tickets
+    /** @param array<string,mixed> $t */
+    public static function publicTicket(array $t, bool $full = true): array
+    {
+        $out = [
+            'id' => (int) $t['id'], 'code' => $t['code'], 'serial' => (int) $t['serial'], 'type' => $t['type'],
+            'price' => (int) $t['price'], 'holder_name' => $t['holder_name'], 'partner_name' => $t['partner_name'],
+            'max_entries' => (int) $t['max_entries'], 'entries_used' => (int) $t['entries_used'], 'status' => $t['status'],
+            'created_at' => $t['created_at'], 'first_checkin_at' => $t['first_checkin_at'], 'last_checkin_at' => $t['last_checkin_at'],
+            'replay_attempts' => (int) $t['replay_attempts'], 'revoked_at' => $t['revoked_at'], 'revoke_reason' => $t['revoke_reason'],
+            'fingerprint' => Security::fingerprintColors($t['code']),
+        ];
+        if (!$full) {
+            return $out;
+        }
+        return $out + [
+            'holder_phone' => $t['holder_phone'], 'payment_method' => $t['payment_method'],
+            'payment_method_label' => self::PAYMENT_METHODS[$t['payment_method']] ?? $t['payment_method'],
+            'payment_ref' => $t['payment_ref'], 'note' => $t['note'],
+            'created_by_name' => $t['created_by_name'] ?? null, 'revoked_by_name' => $t['revoked_by_name'] ?? null,
+            // Données nécessaires au dessin du ticket (fait dans le navigateur)
+            'qr_payload' => Security::qrPayload($t), 'fp' => Security::fingerprintHex($t['code']),
+        ];
+    }
+
+    private static function ticket(int $id): array
+    {
+        $t = Db::one(self::TICKET_SELECT . ' WHERE t.id = ?', [$id]);
+        if (!$t) {
+            throw new HttpError(404, 'Ticket introuvable');
+        }
+        return $t;
+    }
+
+    private static function createTicket(): array
+    {
+        Auth::require('sell');
+        $s = Db::settings();
+        if (($s['sales_open'] ?? '1') !== '1') {
+            throw new HttpError(409, 'Les ventes sont fermées (Paramètres).');
+        }
+        $type = Http::input('type');
+        if (!in_array($type, ['solo', 'couple'], true)) {
+            throw new HttpError(400, 'Type de ticket invalide');
+        }
+        $holder = Http::str(Http::input('holder_name'), 50, true, 'Nom du titulaire');
+        $partner = $type === 'couple' ? (Http::str(Http::input('partner_name'), 50, false, 'Nom du/de la partenaire') ?: null) : null;
+        $phone = preg_replace('/[^\d+]/', '', Http::str(Http::input('holder_phone'), 20, false, 'Téléphone')) ?: null;
+        $method = (string) Http::input('payment_method');
+        if (!isset(self::PAYMENT_METHODS[$method])) {
+            throw new HttpError(400, 'Moyen de paiement invalide');
+        }
+        $ref = Http::str(Http::input('payment_ref'), 60, false, 'Référence de paiement') ?: null;
+        if ($method !== 'especes' && $ref === null) {
+            throw new HttpError(400, 'La référence de la transaction est obligatoire pour un paiement mobile / virement');
+        }
+        $note = Http::str(Http::input('note'), 200, false, 'Note') ?: null;
+        $price = (int) ($type === 'couple' ? $s['price_couple'] : $s['price_solo']);
+        $max = $type === 'couple' ? 2 : 1;
+
+        if ($ref !== null) {
+            $dup = Db::value('SELECT code FROM tickets WHERE payment_method = ? AND payment_ref = ?', [$method, $ref]);
+            if ($dup) {
+                Auth::audit('ticket.reference_deja_utilisee', 'warn', null, ['payment_method' => $method, 'payment_ref' => $ref, 'existing' => $dup]);
+                throw new HttpError(409, "Cette référence de paiement a déjà servi pour le ticket $dup. Un paiement = un ticket.");
+            }
+        }
+        try {
+            $id = Db::tx(function () use ($type, $price, $holder, $partner, $phone, $method, $ref, $note, $max) {
+                $serial = (int) Db::value('SELECT COALESCE(MAX(serial), 0) + 1 FROM tickets');
+                for ($i = 0; $i < 5; $i++) {
+                    $code = Security::randomCode();
+                    if (Db::value('SELECT 1 FROM tickets WHERE code = ?', [$code])) {
+                        continue;
+                    }
+                    Db::run('INSERT INTO tickets(code, serial, type, price, holder_name, partner_name, holder_phone, payment_method,
+                        payment_ref, note, max_entries, signature, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+                        $code, $serial, $type, $price, $holder, $partner, $phone, $method, $ref, $note, $max,
+                        Security::signTicket($code, $serial, $type), Auth::$user['id'],
+                    ]);
+                    return (int) Db::pdo()->lastInsertId();
+                }
+                throw new RuntimeException('Impossible de générer un code unique');
+            });
+        } catch (PDOException $e) {
+            if (str_contains($e->getMessage(), 'UNIQUE') && str_contains($e->getMessage(), 'payment')) {
+                throw new HttpError(409, 'Cette référence de paiement a déjà servi. Un paiement = un ticket.');
+            }
+            throw $e;
+        }
+        $t = self::ticket($id);
+        Auth::audit('ticket.cree', 'info', $id, ['code' => $t['code'], 'type' => $type, 'price' => $price, 'holder_name' => $holder]);
+        http_response_code(201);
+        return ['ticket' => self::publicTicket($t)];
+    }
+
+    private static function listTickets(): array
+    {
+        Auth::require('list');
+        $where = [];
+        $params = [];
+        $q = Http::str(Http::query('q'), 60);
+        if ($q !== '') {
+            $l = "LIKE ? ESCAPE '!'";
+            $where[] = "(t.code $l OR t.holder_name $l OR t.partner_name $l OR t.holder_phone $l OR t.payment_ref $l OR t.serial = ?)";
+            $like = '%' . preg_replace('/[%_!]/', '!$0', $q) . '%';
+            array_push($params, $like, $like, $like, $like, $like, ctype_digit($q) ? (int) $q : -1);
+        }
+        $type = Http::query('type');
+        if (in_array($type, ['solo', 'couple'], true)) {
+            $where[] = 't.type = ?';
+            $params[] = $type;
+        }
+        $where[] = match (Http::query('status')) {
+            'revoked' => "t.status = 'revoked'",
+            'entered' => "t.status = 'valid' AND t.entries_used > 0",
+            'waiting' => "t.status = 'valid' AND t.entries_used = 0",
+            'alert' => 't.replay_attempts > 0',
+            default => '1=1',
+        };
+        $rows = Db::all(self::TICKET_SELECT . ' WHERE ' . implode(' AND ', $where) . ' ORDER BY t.serial DESC LIMIT 1000', $params);
+        return ['tickets' => array_map(fn ($t) => self::publicTicket($t), $rows)];
+    }
+
+    private static function showTicket(int $id): array
+    {
+        Auth::require('list');
+        $t = self::ticket($id);
+        return [
+            'ticket' => self::publicTicket($t),
+            'checkins' => self::checkinsOf($id),
+            'history' => Db::all('SELECT a.at, a.action, a.level, a.details, u.display_name AS who FROM audit a
+                LEFT JOIN users u ON u.id = a.user_id WHERE a.ticket_id = ? ORDER BY a.id DESC LIMIT 100', [$id]),
+        ];
+    }
+
+    private static function checkinsOf(int $id): array
+    {
+        return Db::all('SELECT c.count, c.method, c.at, u.display_name AS agent FROM checkins c
+            JOIN users u ON u.id = c.user_id WHERE c.ticket_id = ? ORDER BY c.id', [$id]);
+    }
+
+    private static function downloaded(int $id): array
+    {
+        Auth::require('list');
+        $t = self::ticket($id);
+        $how = in_array(Http::input('how'), ['telechargement', 'partage', 'impression'], true) ? Http::input('how') : 'telechargement';
+        Auth::audit('ticket.telecharge', 'info', $id, ['code' => $t['code'], 'via' => $how]);
+        return ['ok' => true];
+    }
+
+    private static function revoke(int $id): array
+    {
+        Auth::require('revoke');
+        $reason = Http::str(Http::input('reason'), 200, true, "Motif d'annulation");
+        $n = Db::run("UPDATE tickets SET status = 'revoked', revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), revoked_by = ?, revoke_reason = ?
+            WHERE id = ? AND status = 'valid'", [Auth::$user['id'], $reason, $id]);
+        if (!$n) {
+            throw new HttpError(409, 'Ticket introuvable ou déjà annulé');
+        }
+        Auth::audit('ticket.annule', 'warn', $id, ['reason' => $reason]);
+        return ['ticket' => self::publicTicket(self::ticket($id))];
+    }
+
+    private static function restore(int $id): array
+    {
+        Auth::require('revoke');
+        $n = Db::run("UPDATE tickets SET status = 'valid', revoked_at = NULL, revoked_by = NULL, revoke_reason = NULL
+            WHERE id = ? AND status = 'revoked'", [$id]);
+        if (!$n) {
+            throw new HttpError(409, 'Ticket introuvable ou non annulé');
+        }
+        Auth::audit('ticket.retabli', 'warn', $id);
+        return ['ticket' => self::publicTicket(self::ticket($id))];
+    }
+
+    private static function exportCsv(): never
+    {
+        Auth::require('audit');
+        $rows = Db::all(self::TICKET_SELECT . ' ORDER BY t.serial');
+        $cell = function ($v): string {
+            $s = (string) ($v ?? '');
+            if (preg_match('/^[=+\-@\t\r]/', $s)) {
+                $s = "'" . $s; // anti-injection de formules Excel
+            }
+            return '"' . str_replace('"', '""', $s) . '"';
+        };
+        $lines = [implode(';', array_map($cell, ['N°', 'Code', 'Type', 'Prix', 'Titulaire', 'Partenaire', 'Téléphone', 'Paiement', 'Référence',
+            'Vendu par', 'Créé le', 'Statut', 'Entrées', 'Max', 'Première entrée', 'Tentatives de réutilisation', 'Note']))];
+        foreach ($rows as $t) {
+            $lines[] = implode(';', array_map($cell, [$t['serial'], $t['code'], $t['type'], $t['price'], $t['holder_name'], $t['partner_name'],
+                $t['holder_phone'], self::PAYMENT_METHODS[$t['payment_method']] ?? '', $t['payment_ref'], $t['created_by_name'], $t['created_at'],
+                $t['status'] === 'revoked' ? 'ANNULÉ' : 'valide', $t['entries_used'], $t['max_entries'], $t['first_checkin_at'],
+                $t['replay_attempts'], $t['note']]));
+        }
+        Auth::audit('export.csv', 'info', null, ['rows' => count($rows)]);
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="tickets-sesame.csv"');
+        header('Cache-Control: no-store');
+        echo "\u{FEFF}" . implode("\r\n", $lines);
+        exit;
+    }
+
+    // ============================================================ Contrôle à l'entrée
+    private static function verify(): array
+    {
+        Auth::require('scan');
+        if (Http::rateHit('scan:' . Auth::$user['id'], 120, 60)) {
+            throw new HttpError(429, 'Trop de scans, patientez quelques secondes');
+        }
+        $payload = Http::input('payload');
+        if (is_string($payload) && $payload !== '') {
+            $method = 'qr';
+            $extrait = mb_substr($payload, 0, 60);
+            $v = Security::verifyPayload(mb_substr($payload, 0, 400));
+            if (!$v['ok']) {
+                if ($v['reason'] === 'format') {
+                    Auth::audit('scan.qr_inconnu', 'warn', null, ['extrait' => $extrait]);
+                    return ['result' => 'invalid', 'title' => 'QR NON RECONNU', 'message' => "Ce QR code n'est pas un ticket Sésame."];
+                }
+                Auth::audit('scan.faux_ticket', 'alert', null, ['code' => $v['code'] ?? null, 'extrait' => $extrait]);
+                return ['result' => 'forged', 'title' => 'FAUX TICKET', 'message' => "Signature invalide : ce ticket a été falsifié. Refuser l'entrée."];
+            }
+            $t = Db::one('SELECT * FROM tickets WHERE code = ?', [$v['code']]);
+            if (!$t || (int) $t['serial'] !== $v['serial'] || $t['type'] !== $v['type']) {
+                Auth::audit('scan.signature_sans_ticket', 'alert', null, ['code' => $v['code']]);
+                return ['result' => 'forged', 'title' => 'TICKET INCONNU', 'message' => "Ce ticket n'existe pas dans le registre. Refuser l'entrée et prévenir l'admin."];
+            }
+            $code = $t['code'];
+        } else {
+            $method = 'manuel';
+            $code = Security::normalizeCode(Http::input('code'));
+            if ($code === null) {
+                return ['result' => 'invalid', 'title' => 'CODE INVALIDE', 'message' => 'Format attendu : ' . SESAME_CODE_PREFIX . '-XXXX-XXXX'];
+            }
+        }
+        $t = Db::one(self::TICKET_SELECT . ' WHERE t.code = ?', [$code]);
+        if (!$t) {
+            Auth::audit('scan.code_inconnu', 'warn', null, ['code' => $code, 'method' => $method]);
+            return ['result' => 'forged', 'title' => 'CODE INCONNU', 'message' => "Aucun ticket avec ce code. Refuser l'entrée."];
+        }
+        $id = (int) $t['id'];
+        $base = ['ticket' => self::publicTicket($t, false), 'checkins' => self::checkinsOf($id), 'method' => $method];
+        if ($t['status'] === 'revoked') {
+            Auth::audit('scan.ticket_annule', 'warn', $id, ['method' => $method]);
+            return $base + ['result' => 'revoked', 'title' => 'TICKET ANNULÉ', 'message' => 'Annulé : ' . ($t['revoke_reason'] ?: 'sans motif')];
+        }
+        if ((int) $t['entries_used'] >= (int) $t['max_entries']) {
+            Db::run('UPDATE tickets SET replay_attempts = replay_attempts + 1 WHERE id = ?', [$id]);
+            Auth::audit('scan.deja_utilise', 'alert', $id, ['method' => $method]);
+            $base['ticket']['replay_attempts']++;
+            return $base + ['result' => 'used', 'title' => 'DÉJÀ UTILISÉ', 'message' => "Ce ticket a déjà servi. Probable copie : refuser l'entrée."];
+        }
+        Auth::audit('scan.ok', 'info', $id, ['method' => $method]);
+        $used = (int) $t['entries_used'];
+        $remaining = (int) $t['max_entries'] - $used;
+        return $base + [
+            'result' => 'valid', 'remaining' => $remaining,
+            'title' => $used > 0 ? 'ENTRÉE RESTANTE' : 'TICKET VALIDE',
+            'message' => $used > 0 ? "Déjà $used entrée(s). Reste $remaining." : "Vérifiez le nom et l'empreinte, puis faites entrer.",
+        ];
+    }
+
+    private static function checkin(): array
+    {
+        Auth::require('scan');
+        $id = Http::input('ticket_id');
+        $count = Http::input('count') ?? 1;
+        $method = Http::input('method') === 'manuel' ? 'manuel' : 'qr';
+        if (!is_int($id) || !in_array($count, [1, 2], true)) {
+            throw new HttpError(400, 'Requête invalide');
+        }
+        // Mise à jour ATOMIQUE : deux agents ne peuvent pas faire entrer deux fois le même ticket.
+        $done = Db::tx(function () use ($id, $count, $method) {
+            $n = Db::run("UPDATE tickets SET entries_used = entries_used + ?,
+                first_checkin_at = COALESCE(first_checkin_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+                last_checkin_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                WHERE id = ? AND status = 'valid' AND entries_used + ? <= max_entries", [$count, $id, $count]);
+            if (!$n) {
+                return false;
+            }
+            Db::run('INSERT INTO checkins(ticket_id, user_id, count, method) VALUES (?, ?, ?, ?)', [$id, Auth::$user['id'], $count, $method]);
+            return true;
+        });
+        if (!$done) {
+            Auth::audit('entree.refusee', 'alert', Db::value('SELECT id FROM tickets WHERE id = ?', [$id]) ? $id : null, ['count' => $count]);
+            throw new HttpError(409, 'Entrée refusée : ticket déjà utilisé ou annulé entre-temps.');
+        }
+        Auth::audit('entree.validee', 'info', $id, ['count' => $count, 'method' => $method]);
+        return ['ok' => true, 'ticket' => self::publicTicket(self::ticket($id), false)];
+    }
+
+    private static function scanStats(): array
+    {
+        Auth::require('scan');
+        $g = Db::one("SELECT COALESCE(SUM(max_entries),0) AS expected, COALESCE(SUM(entries_used),0) AS inside FROM tickets WHERE status = 'valid'");
+        return [
+            'expected' => (int) $g['expected'], 'inside' => (int) $g['inside'],
+            'mine' => (int) Db::value('SELECT COALESCE(SUM(count),0) FROM checkins WHERE user_id = ?', [Auth::$user['id']]),
+        ];
+    }
+
+    // ============================================================ Tableau de bord
+    private static function stats(): array
+    {
+        Auth::require('list');
+        $ints = fn (array $r) => array_map(fn ($v) => is_numeric($v) ? (int) $v : $v, $r);
+        return [
+            'totals' => $ints(Db::one("SELECT COUNT(*) AS tickets,
+                COALESCE(SUM(CASE WHEN type='solo' THEN 1 END),0) AS solo,
+                COALESCE(SUM(CASE WHEN type='couple' THEN 1 END),0) AS couple,
+                COALESCE(SUM(max_entries),0) AS persons, COALESCE(SUM(price),0) AS revenue,
+                COALESCE(SUM(entries_used),0) AS inside,
+                COALESCE(SUM(CASE WHEN replay_attempts > 0 THEN 1 END),0) AS replayed
+                FROM tickets WHERE status = 'valid'")),
+            'revoked' => $ints(Db::one("SELECT COUNT(*) AS n, COALESCE(SUM(price),0) AS amount FROM tickets WHERE status='revoked'")),
+            'by_payment' => array_map(fn ($r) => $ints($r) + ['label' => self::PAYMENT_METHODS[$r['payment_method']] ?? $r['payment_method']],
+                Db::all("SELECT payment_method, COUNT(*) AS n, SUM(price) AS amount FROM tickets WHERE status='valid' GROUP BY payment_method ORDER BY amount DESC")),
+            'by_seller' => array_map($ints, Db::all("SELECT u.display_name AS seller, COUNT(*) AS n, SUM(t.price) AS amount FROM tickets t
+                JOIN users u ON u.id = t.created_by WHERE t.status='valid' GROUP BY u.id ORDER BY amount DESC")),
+            'alerts' => Auth::can('audit') ? Db::all("SELECT a.at, a.action, a.level, a.details, a.ticket_id, t.code, u.display_name AS who
+                FROM audit a LEFT JOIN tickets t ON t.id = a.ticket_id LEFT JOIN users u ON u.id = a.user_id
+                WHERE a.level = 'alert' ORDER BY a.id DESC LIMIT 15") : [],
+        ];
+    }
+
+    // ============================================================ Équipe
+    private static function listUsers(): array
+    {
+        Auth::require('users');
+        return ['users' => array_map(fn ($u) => ['id' => (int) $u['id'], 'active' => (int) $u['active'], 'sold' => (int) $u['sold'], 'admitted' => (int) $u['admitted']] + $u,
+            Db::all('SELECT u.id, u.username, u.display_name, u.role, u.active, u.created_at, u.last_login_at,
+                (SELECT COUNT(*) FROM tickets t WHERE t.created_by = u.id) AS sold,
+                (SELECT COALESCE(SUM(count),0) FROM checkins c WHERE c.user_id = u.id) AS admitted
+                FROM users u ORDER BY u.active DESC, u.role, u.display_name'))];
+    }
+
+    private static function createUser(): array
+    {
+        Auth::require('users');
+        $username = mb_strtolower(Http::str(Http::input('username'), 30, true, 'Identifiant'));
+        if (!preg_match('/^[a-z0-9._-]{3,30}$/', $username)) {
+            throw new HttpError(400, 'Identifiant : 3 à 30 caractères (lettres, chiffres, . _ -)');
+        }
+        $display = Http::str(Http::input('display_name'), 50, true, 'Nom affiché');
+        $role = Http::input('role');
+        if (!in_array($role, self::ROLES, true)) {
+            throw new HttpError(400, 'Rôle invalide');
+        }
+        if (Db::value('SELECT 1 FROM users WHERE username = ?', [$username])) {
+            throw new HttpError(409, 'Cet identifiant existe déjà');
+        }
+        $password = Security::randomPassword();
+        Db::run('INSERT INTO users(username, display_name, role, pass_hash) VALUES (?, ?, ?, ?)', [$username, $display, $role, Security::hashPassword($password)]);
+        Auth::audit('utilisateur.cree', 'info', null, ['username' => $username, 'role' => $role]);
+        http_response_code(201);
+        return ['username' => $username, 'password' => $password];
+    }
+
+    private static function updateUser(int $id): array
+    {
+        Auth::require('users');
+        $u = Db::one('SELECT * FROM users WHERE id = ?', [$id]) ?? throw new HttpError(404, 'Utilisateur introuvable');
+        $body = Http::body();
+        $role = $body['role'] ?? $u['role'];
+        $active = array_key_exists('active', $body) ? ($body['active'] ? 1 : 0) : (int) $u['active'];
+        $display = array_key_exists('display_name', $body) ? Http::str($body['display_name'], 50, true, 'Nom affiché') : $u['display_name'];
+        if (!in_array($role, self::ROLES, true)) {
+            throw new HttpError(400, 'Rôle invalide');
+        }
+        if ($id === Auth::$user['id'] && ($role !== 'admin' || !$active)) {
+            throw new HttpError(400, 'Vous ne pouvez pas retirer vos propres droits admin');
+        }
+        $admins = (int) Db::value("SELECT COUNT(*) FROM users WHERE role='admin' AND active=1");
+        if ($u['role'] === 'admin' && $u['active'] && ($role !== 'admin' || !$active) && $admins <= 1) {
+            throw new HttpError(400, 'Il doit rester au moins un admin actif');
+        }
+        Db::run('UPDATE users SET role = ?, active = ?, display_name = ? WHERE id = ?', [$role, $active, $display, $id]);
+        if (!$active || $role !== $u['role']) {
+            Db::run('DELETE FROM sessions WHERE user_id = ?', [$id]);
+        }
+        Auth::audit('utilisateur.modifie', 'warn', null, ['username' => $u['username'], 'role' => $role, 'active' => $active]);
+        return ['ok' => true];
+    }
+
+    private static function resetPassword(int $id): array
+    {
+        Auth::require('users');
+        $u = Db::one('SELECT * FROM users WHERE id = ?', [$id]) ?? throw new HttpError(404, 'Utilisateur introuvable');
+        $password = Security::randomPassword();
+        Db::run('UPDATE users SET pass_hash = ? WHERE id = ?', [Security::hashPassword($password), $id]);
+        Db::run('DELETE FROM sessions WHERE user_id = ?', [$id]);
+        Auth::audit('utilisateur.mdp_reinitialise', 'warn', null, ['username' => $u['username']]);
+        return ['username' => $u['username'], 'password' => $password];
+    }
+
+    // ============================================================ Journal
+    private static function audit(): array
+    {
+        Auth::require('audit');
+        $level = in_array(Http::query('level'), ['info', 'warn', 'alert'], true) ? Http::query('level') : null;
+        return ['entries' => Db::all('SELECT a.id, a.at, a.action, a.level, a.details, a.ip, a.ticket_id, t.code, u.display_name AS who
+            FROM audit a LEFT JOIN tickets t ON t.id = a.ticket_id LEFT JOIN users u ON u.id = a.user_id '
+            . ($level ? 'WHERE a.level = ? ' : '') . 'ORDER BY a.id DESC LIMIT 500', $level ? [$level] : [])];
+    }
+
+    private static function health(): array
+    {
+        return ['ok' => true, 'db' => (bool) Db::value('SELECT 1')];
+    }
+}

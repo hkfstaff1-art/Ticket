@@ -1,0 +1,173 @@
+# Sésame by HKF — intégration et déploiement continus (schéma HKF STAFF : GitHub Actions → Hostinger).
+#
+#  push / pull request  →  job « tests »  : build front + 26 tests (API PHP réelle + rendu des tickets)
+#  push sur main        →  job « deploy » : uniquement si les tests passent → Hostinger par SSH + rsync
+#
+#  Serveur : DEPLOY_PATH = ~/apps/sesame (chemin absolu dans le secret)
+#            ~/domains/hkfstaff.com/public_html/<sous-domaine>  →  lien vers DEPLOY_PATH/public
+#  Données (base SQLite + clé de signature) : DEPLOY_PATH/storage — jamais écrasées ni supprimées par le déploiement.
+name: CI / CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # Comme sur Hostinger : PHP 8.4 SANS sodium → la signature passe par OpenSSL.
+      - name: PHP 8.4 (sans sodium, comme le serveur)
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_sqlite, sqlite3, mbstring, openssl, :sodium
+          coverage: none
+
+      - name: Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Syntaxe PHP
+        run: for f in app/*.php public/index.php bin/sesame; do php -l "$f" > /dev/null || exit 1; done
+
+      - name: Dépendances
+        run: npm ci
+
+      - name: Tests (build + API + rendu)
+        run: npm test
+
+      - name: Audit de sécurité des dépendances
+        continue-on-error: true
+        run: npm audit --audit-level=high
+
+  deploy:
+    name: Déploiement Hostinger
+    needs: tests
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+
+    env:
+      SSH_HOST: ${{ secrets.SSH_HOST }}
+      SSH_PORT: ${{ secrets.SSH_PORT }}
+      SSH_USER: ${{ secrets.SSH_USER }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+      PHP_BIN: ${{ vars.PHP_BIN || 'php' }}
+      APP_URL: ${{ vars.APP_URL }}
+
+    steps:
+      - name: Vérifier la configuration
+        id: config
+        env:
+          HAS_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY != '' }}
+          HAS_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS != '' }}
+        run: |
+          missing=""
+          for name in SSH_HOST SSH_PORT SSH_USER DEPLOY_PATH APP_URL; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          [ "$HAS_PRIVATE_KEY" = "true" ] || missing="$missing SSH_PRIVATE_KEY"
+          [ "$HAS_KNOWN_HOSTS" = "true" ] || missing="$missing SSH_KNOWN_HOSTS"
+          if [ -n "$missing" ]; then
+            echo "::warning title=Déploiement ignoré::Secrets ou variables manquants :$missing (voir docs/DEPLOIEMENT.md)"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.ready == 'true'
+
+      - name: Node 24
+        if: steps.config.outputs.ready == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Build de production
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          npm ci
+          npm run build
+
+      - name: Clé SSH
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "${{ secrets.SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+          echo "SSH=ssh -i $HOME/.ssh/deploy_key -p $SSH_PORT -o StrictHostKeyChecking=yes -o BatchMode=yes" >> "$GITHUB_ENV"
+
+      - name: Prérequis serveur (PHP 8.4, SQLite, Ed25519, rsync)
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          $SSH "$SSH_USER@$SSH_HOST" "set -e
+            mkdir -p '$DEPLOY_PATH/storage'
+            chmod 711 \"\$(dirname '$DEPLOY_PATH')\" '$DEPLOY_PATH'
+            chmod 700 '$DEPLOY_PATH/storage'
+            $PHP_BIN -r 'exit(version_compare(PHP_VERSION, \"8.4.0\", \">=\") && extension_loaded(\"pdo_sqlite\") && (function_exists(\"sodium_crypto_sign_detached\") || defined(\"OPENSSL_KEYTYPE_ED25519\")) ? 0 : 1);' \
+              || { echo 'ERREUR : PHP 8.4 avec pdo_sqlite et Ed25519 (OpenSSL ou sodium) requis'; exit 1; }
+            command -v rsync >/dev/null || { echo 'ERREUR : rsync absent sur le serveur'; exit 1; }"
+
+      - name: Sauvegarde de la base avant mise à jour
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          $SSH "$SSH_USER@$SSH_HOST" "cd '$DEPLOY_PATH' && if [ -f bin/sesame ] && [ -f storage/sesame.db ]; then $PHP_BIN bin/sesame backup; ls -1t storage/backups/*.db 2>/dev/null | tail -n +31 | xargs -r rm -f; fi"
+
+      - name: Envoi du code (rsync)
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          # --delete supprime les anciens fichiers ; storage/ (base, clé, sauvegardes) et .env ne sont JAMAIS touchés.
+          rsync -az --delete --chmod=D755,F644 \
+            --exclude='/.git/' --exclude='/.github/' --exclude='/node_modules/' --exclude='/test/' --exclude='/docs/' \
+            --exclude='/src/' --exclude='/scripts/' --exclude='/package.json' --exclude='/package-lock.json' \
+            --exclude='/.env' --exclude='/.env.*' --exclude='/storage/' --exclude='/CLAUDE.md' --exclude='/README.md' \
+            -e "$SSH" ./ "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/"
+
+      - name: Base de données et clé de signature
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          $SSH "$SSH_USER@$SSH_HOST" "set -e
+            cd '$DEPLOY_PATH'
+            $PHP_BIN bin/sesame migrate
+            chmod 700 storage storage/keys
+            chmod 600 storage/keys/*.json"
+
+      - name: Vérification en ligne
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          ok=""
+          for i in 1 2 3 4 5; do
+            if curl -fsS --max-time 15 "$APP_URL/api/health" | grep -q '"ok":true' \
+              && curl -fsS --max-time 15 "$APP_URL/connexion" | grep -q 'Sésame' \
+              && curl -fsS --max-time 15 -o /dev/null "$APP_URL/build/ticket.js" \
+              && curl -fsS --max-time 15 -o /dev/null "$APP_URL/build/resvg.wasm"; then ok=1; break; fi
+            sleep 5
+          done
+          [ -n "$ok" ] || { echo "::error::$APP_URL ne répond pas correctement après le déploiement"; exit 1; }
+          for p in /.htaccess /app/Api.php /storage/sesame.db /bin/sesame; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$APP_URL$p")
+            [ "$code" = "403" ] || [ "$code" = "404" ] || { echo "::error::$APP_URL$p répond $code (403 ou 404 attendu)"; exit 1; }
+          done
+          echo "Sésame opérationnel : $APP_URL"

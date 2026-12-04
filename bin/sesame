@@ -1,0 +1,75 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+/**
+ * Outils serveur de Sésame (en SSH, depuis la racine de l'application) :
+ *   php bin/sesame migrate                  crée / met à jour la base et la clé de signature (sans risque, idempotent)
+ *   php bin/sesame create-admin <identifiant>  crée un compte admin et affiche son mot de passe
+ *   php bin/sesame reset-password <identifiant> nouveau mot de passe aléatoire (et réactive le compte)
+ *   php bin/sesame public-key               affiche la clé publique de vérification
+ *   php bin/sesame backup                   copie cohérente de la base dans storage/backups/
+ */
+
+if (PHP_SAPI !== 'cli') {
+    exit(1);
+}
+require dirname(__DIR__) . '/app/bootstrap.php';
+
+$cmd = $argv[1] ?? '';
+$arg = isset($argv[2]) ? mb_strtolower($argv[2]) : null;
+
+Db::migrate(true);
+Security::generateKeys();
+
+switch ($cmd) {
+    case 'migrate':
+        echo "Base et clé de signature prêtes (" . SESAME_DATA . ")\n";
+        break;
+
+    case 'create-admin':
+        if (!$arg || !preg_match('/^[a-z0-9._-]{3,30}$/', $arg)) {
+            fwrite(STDERR, "Usage : php bin/sesame create-admin <identifiant>\n");
+            exit(1);
+        }
+        if (Db::value('SELECT 1 FROM users WHERE username = ?', [$arg])) {
+            fwrite(STDERR, "L'identifiant $arg existe déjà (utilisez reset-password)\n");
+            exit(1);
+        }
+        $pwd = Security::randomPassword();
+        Db::run("INSERT INTO users(username, display_name, role, pass_hash) VALUES (?, ?, 'admin', ?)", [$arg, 'Administrateur', Security::hashPassword($pwd)]);
+        Db::run("INSERT INTO audit(action, level, details) VALUES ('cli.admin_cree', 'warn', ?)", [json_encode(['username' => $arg])]);
+        echo "Admin « $arg » créé. Mot de passe : $pwd\n";
+        break;
+
+    case 'reset-password':
+        $id = $arg ? Db::value('SELECT id FROM users WHERE username = ?', [$arg]) : null;
+        if (!$id) {
+            fwrite(STDERR, "Utilisateur introuvable\n");
+            exit(1);
+        }
+        $pwd = Security::randomPassword();
+        Db::run('UPDATE users SET pass_hash = ?, active = 1 WHERE id = ?', [Security::hashPassword($pwd), $id]);
+        Db::run('DELETE FROM sessions WHERE user_id = ?', [$id]);
+        Db::run("INSERT INTO audit(action, level, details) VALUES ('cli.mdp_reinitialise', 'warn', ?)", [json_encode(['username' => $arg])]);
+        echo "Nouveau mot de passe pour $arg : $pwd\n";
+        break;
+
+    case 'public-key':
+        echo Security::publicKeyPem();
+        break;
+
+    case 'backup':
+        $dir = SESAME_DATA . '/backups';
+        if (!is_dir($dir)) {
+            mkdir($dir, 0700, true);
+        }
+        $file = $dir . '/sesame-' . gmdate('Ymd-His') . '.db';
+        Db::pdo()->exec('VACUUM INTO ' . Db::pdo()->quote($file));
+        echo "Sauvegarde : $file\n";
+        break;
+
+    default:
+        echo "Usage : php bin/sesame migrate | create-admin <id> | reset-password <id> | public-key | backup\n";
+        exit($cmd === '' ? 0 : 1);
+}
