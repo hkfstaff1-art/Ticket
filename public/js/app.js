@@ -1,15 +1,15 @@
 'use strict';
-/* Sésame — application d'administration (vente, suivi, équipe, journal, paramètres) */
+/* Sésame — application (vente, suivi, équipe, journal, paramètres, profil) */
 
-const state = { me: null, rights: {}, settings: {}, payments: {} };
+const state = { me: null, rights: {}, settings: {}, payments: {}, app: {} };
 const view = document.getElementById('view');
 const modalRoot = document.getElementById('modal-root');
 
 const ACTIONS = {
   login: 'Connexion', logout: 'Déconnexion', 'login.echec': 'Échec de connexion', 'login.bloque': 'Connexion bloquée (trop d’essais)',
-  'motdepasse.change': 'Mot de passe changé', 'parametres.modifies': 'Paramètres modifiés',
-  'ticket.cree': 'Ticket créé', 'ticket.telecharge': 'Ticket téléchargé', 'ticket.annule': 'Ticket annulé', 'ticket.retabli': 'Ticket rétabli',
-  'ticket.reference_deja_utilisee': 'Référence de paiement réutilisée',
+  'motdepasse.change': 'Mot de passe changé', 'parametres.modifies': 'Paramètres modifiés', 'profil.modifie': 'Profil modifié',
+  'ticket.cree': 'Ticket créé', 'ticket.telecharge': 'Ticket envoyé / téléchargé', 'ticket.annule': 'Ticket annulé', 'ticket.retabli': 'Ticket rétabli',
+  'ticket.modifie': 'Ticket modifié', 'ticket.reference_deja_utilisee': 'Référence de paiement réutilisée',
   'scan.ok': 'Scan : valide', 'scan.deja_utilise': 'Scan : DÉJÀ UTILISÉ', 'scan.faux_ticket': 'Scan : FAUX TICKET',
   'scan.signature_sans_ticket': 'Scan : signature sans ticket', 'scan.code_inconnu': 'Scan : code inconnu', 'scan.qr_inconnu': 'Scan : QR étranger',
   'scan.ticket_annule': 'Scan : ticket annulé', 'entree.validee': 'Entrée validée', 'entree.refusee': 'Entrée refusée (concurrence)',
@@ -17,69 +17,102 @@ const ACTIONS = {
   'utilisateur.mdp_reinitialise': 'Mot de passe réinitialisé', 'cli.mdp_reinitialise': 'Mot de passe réinitialisé (serveur)', 'cli.admin_cree': 'Admin créé (serveur)',
 };
 const ROLE_LABEL = { admin: 'Admin', vendeur: 'Vendeur', agent: 'Agent de contrôle' };
+const ROLE_DESC = {
+  admin: 'Tous les droits : ventes, annulations, équipe, journal, paramètres et contrôle.',
+  vendeur: 'Crée, envoie et corrige les tickets ; consulte la liste et le tableau de bord.',
+  agent: 'Contrôle les tickets à l’entrée avec le scanner.',
+};
 
 // ------------------------------------------------------------------ Démarrage
 (async function init() {
-  const r = await api('/api/me');
-  state.me = r.user;
-  state.rights = r.rights;
-  state.settings = r.settings;
-  state.payments = r.payment_methods;
-  if (!state.rights.list && !state.rights.sell) { location.href = '/scan'; return; }
+  await loadMe();
   renderChrome();
   window.addEventListener('hashchange', route);
   route();
 })().catch((e) => toast(e.message, true));
 
+async function loadMe() {
+  const r = await api('/api/me');
+  state.me = r.user;
+  state.rights = r.rights;
+  state.settings = r.settings;
+  state.payments = r.payment_methods;
+  state.app = r.app;
+}
+
+const isAgentOnly = () => !state.rights.list && !state.rights.sell;
+
 function renderChrome() {
+  const R = state.rights;
   const items = [
-    ['#/', 'dash', 'Tableau de bord', state.rights.list],
-    ['#/vendre', 'plus', 'Nouveau ticket', state.rights.sell],
-    ['#/tickets', 'list', 'Tickets', state.rights.list],
-    ['#/equipe', 'team', 'Équipe', state.rights.users],
-    ['#/journal', 'log', 'Journal & alertes', state.rights.audit],
-    ['#/parametres', 'cog', 'Paramètres', state.rights.settings],
+    ['#/', 'dash', 'Tableau de bord', R.list],
+    ['#/vendre', 'plus', 'Nouveau ticket', R.sell],
+    ['#/tickets', 'list', 'Tickets', R.list],
+    ['#/equipe', 'team', 'Équipe', R.users],
+    ['#/journal', 'log', 'Journal & alertes', R.audit],
+    ['#/parametres', 'cog', 'Paramètres', R.settings],
+    ['#/profil', 'user', 'Mon profil', true],
+    ['#/apropos', 'info', 'À propos', true],
   ];
   document.getElementById('nav').innerHTML =
     items.filter((i) => i[3]).map(([href, ic, label]) => `<a href="${href}" data-href="${href}">${ICONS[ic]}<span>${label}</span></a>`).join('') +
-    (state.rights.scan ? `<a href="/scan" class="nav-scan">${ICONS.scan}<span>Contrôle d'entrée</span></a>` : '');
+    (R.scan ? `<a href="/scan" class="nav-scan">${ICONS.scan}<span>Contrôle d'entrée</span></a>` : '');
+
+  // Barre du bas (téléphone) : le bouton central est le Contrôle (ou la Vente pour un vendeur)
+  const center = R.scan
+    ? `<a href="/scan" class="tab-main" aria-label="Contrôle d'entrée">${ICONS.scan}<span>Contrôle</span></a>`
+    : R.sell ? `<a href="#/vendre" data-href="#/vendre" class="tab-main" aria-label="Nouveau ticket">${ICONS.plus}<span>Vendre</span></a>` : '';
+  const tab = (href, ic, label) => `<a href="${href}" data-href="${href}">${ICONS[ic]}<span>${label}</span></a>`;
+  const left = [R.list && tab('#/', 'dash', 'Accueil'), R.list && tab('#/tickets', 'list', 'Tickets')].filter(Boolean);
+  const right = [R.scan && R.sell && tab('#/vendre', 'plus', 'Vendre'), tab('#/profil', 'user', 'Profil')].filter(Boolean);
+  document.getElementById('tabbar').innerHTML = [...left, center, ...right].join('');
+
   renderSideEvent();
+  renderMe();
+}
+
+function renderMe() {
   const me = state.me;
   document.getElementById('me').innerHTML = `
-    <div class="avatar">${h(me.display_name.slice(0, 1).toUpperCase())}</div>
-    <div><div class="me-name">${h(me.display_name)}</div><div class="me-role">${h(ROLE_LABEL[me.role])} · <a href="#" id="pwd-link" class="me-role">mot de passe</a></div></div>
+    <a class="me-link" href="#/profil"><div class="avatar">${h(me.display_name.slice(0, 1).toUpperCase())}</div>
+    <div><div class="me-name">${h(me.display_name)}</div><div class="me-role">${h(ROLE_LABEL[me.role])} · mon profil</div></div></a>
     <button id="logout" title="Se déconnecter" aria-label="Se déconnecter">${ICONS.logout}</button>`;
-  document.getElementById('logout').onclick = async () => { await api('/api/logout', { method: 'POST' }); location.href = '/connexion'; };
-  document.getElementById('pwd-link').onclick = (e) => { e.preventDefault(); passwordModal(); };
-  const burger = document.getElementById('burger');
-  burger.innerHTML = ICONS.menu;
-  burger.onclick = (e) => { e.stopPropagation(); document.getElementById('side').classList.toggle('open'); };
-  document.addEventListener('click', (e) => {
-    const side = document.getElementById('side');
-    if (side.classList.contains('open') && (!side.contains(e.target) || e.target.closest('a'))) side.classList.remove('open');
-  });
+  document.getElementById('logout').onclick = logout;
+  document.getElementById('top-avatar').textContent = me.display_name.slice(0, 1).toUpperCase();
+}
+
+async function logout() {
+  await api('/api/logout', { method: 'POST' }).catch(() => {});
+  location.href = '/connexion';
 }
 
 function renderSideEvent() {
   const s = state.settings;
-  document.getElementById('side-event').innerHTML = `<strong>${h(s.event_name)}</strong>${h(s.event_date)} · ${h(s.event_place)}<br>
+  document.getElementById('side-event').innerHTML = `<strong>${h(s.event_name)}</strong>${h(s.event_date)} · ${h(s.event_time)}<br>${h(s.event_place)}<br>
     <span class="${s.sales_open === '1' ? '' : 'lvl-warn'}">${s.sales_open === '1' ? 'Ventes ouvertes' : 'Ventes fermées'}</span>`;
 }
 
 function route() {
   const hash = location.hash || '#/';
-  document.querySelectorAll('#nav a[data-href]').forEach((a) => a.classList.toggle('active', a.dataset.href === hash));
+  document.querySelectorAll('#nav a[data-href], #tabbar a[data-href]').forEach((a) => a.classList.toggle('active', a.dataset.href === hash));
   closeModal();
+  const R = state.rights;
   const routes = {
-    '#/': [state.rights.list, pageDashboard],
-    '#/vendre': [state.rights.sell, pageSell],
-    '#/tickets': [state.rights.list, pageTickets],
-    '#/equipe': [state.rights.users, pageTeam],
-    '#/journal': [state.rights.audit, pageAudit],
-    '#/parametres': [state.rights.settings, pageSettings],
+    '#/': [R.list, pageDashboard],
+    '#/vendre': [R.sell, pageSell],
+    '#/tickets': [R.list, pageTickets],
+    '#/equipe': [R.users, pageTeam],
+    '#/journal': [R.audit, pageAudit],
+    '#/parametres': [R.settings, pageSettings],
+    '#/profil': [true, pageProfile],
+    '#/apropos': [true, pageAbout],
   };
   const [allowed, fn] = routes[hash] || [];
-  if (!fn || !allowed) { location.hash = state.rights.list ? '#/' : '#/vendre'; return; }
+  if (!fn || !allowed) {
+    if (isAgentOnly()) { location.href = '/scan'; return; }
+    location.hash = R.list ? '#/' : '#/vendre';
+    return;
+  }
   view.innerHTML = '<p class="muted">Chargement…</p>';
   Promise.resolve(fn()).catch((e) => { view.innerHTML = `<div class="alert alert-error">${h(e.message)}</div>`; });
   view.focus({ preventScroll: true });
@@ -141,19 +174,42 @@ function escClose(e) { if (e.key === 'Escape') closeModal(); }
 function closeModal() { modalRoot.innerHTML = ''; document.removeEventListener('keydown', escClose); }
 const modalHead = (title) => `<div class="modal-head"><h2>${title}</h2><button class="close-x" data-close aria-label="Fermer">✕</button></div>`;
 
-function passwordModal() {
-  const m = openModal(`${modalHead('Changer mon mot de passe')}
-    <form id="pf"><div id="pf-err" class="alert alert-error hidden"></div>
-      <div class="field"><label for="pc">Mot de passe actuel</label><input class="input" id="pc" type="password" autocomplete="current-password" required></div>
-      <div class="field"><label for="pn">Nouveau mot de passe</label><input class="input" id="pn" type="password" autocomplete="new-password" minlength="8" required>
-        <span class="hint">8 caractères minimum. Vos autres sessions seront déconnectées.</span></div>
+/** Affiche une erreur dans le bandeau d'un formulaire. */
+function formError(el, msg) { el.textContent = msg; el.classList.remove('hidden'); }
+
+/** Modale « Modifier le ticket » : corrections de saisie. Le type, le code et le N° sont signés dans le QR : jamais modifiables. */
+function editTicketModal(t, onSaved) {
+  const admin = !!state.rights.revoke;
+  const m = openModal(`${modalHead(`Modifier le ticket N° ${fmtSerial(t.serial)}`)}
+    <form id="ef"><div id="ef-err" class="alert alert-error hidden"></div>
+      <div class="field"><label for="e-holder">${t.type === 'couple' ? 'Nom de la personne 1' : 'Nom du titulaire'} *</label>
+        <input class="input" id="e-holder" maxlength="50" required value="${h(t.holder_name)}"></div>
+      ${t.type === 'couple' ? `<div class="field"><label for="e-partner">Nom de la personne 2</label>
+        <input class="input" id="e-partner" maxlength="50" value="${h(t.partner_name || '')}"></div>` : ''}
+      <div class="field"><label for="e-phone">Téléphone (WhatsApp)</label>
+        <input class="input" id="e-phone" type="tel" maxlength="20" value="${h(t.holder_phone || '')}"></div>
+      ${admin ? `<div class="field"><label for="e-pay">Moyen de paiement</label>
+          <select class="input" id="e-pay">${Object.entries(state.payments).map(([k, v]) => `<option value="${k}" ${t.payment_method === k ? 'selected' : ''}>${h(v)}</option>`).join('')}</select></div>
+        <div class="field" id="e-ref-field"><label for="e-ref">N° de la transaction *</label>
+          <input class="input" id="e-ref" maxlength="60" autocomplete="off" value="${h(t.payment_ref || '')}"></div>` : ''}
+      <p class="hint muted">Le type (${t.type === 'couple' ? 'Couple' : 'Solo'}), le code et le numéro ne changent pas : ils sont scellés dans le QR.
+        Pour changer de type, annulez ce ticket et créez-en un nouveau. Chaque modification est inscrite au journal.</p>
       <button class="btn btn-block">Enregistrer</button></form>`, { small: true });
-  m.querySelector('#pf').onsubmit = async (e) => {
+  const pay = m.querySelector('#e-pay');
+  if (pay) {
+    const sync = () => m.querySelector('#e-ref-field').classList.toggle('hidden', pay.value === 'especes');
+    pay.onchange = sync; sync();
+  }
+  m.querySelector('#ef').onsubmit = async (e) => {
     e.preventDefault();
+    const body = { holder_name: m.querySelector('#e-holder').value, holder_phone: m.querySelector('#e-phone').value };
+    if (t.type === 'couple') body.partner_name = m.querySelector('#e-partner').value;
+    if (pay) { body.payment_method = pay.value; body.payment_ref = pay.value === 'especes' ? '' : m.querySelector('#e-ref').value; }
     try {
-      await api('/api/me/password', { method: 'POST', body: { current: m.querySelector('#pc').value, next: m.querySelector('#pn').value } });
-      closeModal(); toast('Mot de passe modifié');
-    } catch (ex) { const el = m.querySelector('#pf-err'); el.textContent = ex.message; el.classList.remove('hidden'); }
+      await api(`/api/tickets/${t.id}`, { method: 'PATCH', body });
+      toast('Ticket mis à jour');
+      onSaved && onSaved();
+    } catch (ex) { formError(m.querySelector('#ef-err'), ex.message); }
   };
 }
 
@@ -241,15 +297,12 @@ function pageSell() {
         <div class="field"><label for="f-phone">Téléphone (WhatsApp)</label>
           <input class="input" id="f-phone" type="tel" maxlength="20" inputmode="tel" placeholder="Ex. 01 97 00 00 00">
           <span class="hint">Sert à envoyer le ticket par WhatsApp.</span></div>
-        <div class="row">
-          <div class="field"><label for="f-pay">Moyen de paiement *</label>
-            <select class="input" id="f-pay">${Object.entries(state.payments).map(([k, v]) => `<option value="${k}">${h(v)}</option>`).join('')}</select></div>
-          <div class="field"><label for="f-ref">Réf. de la transaction <span id="ref-star"></span></label>
-            <input class="input" id="f-ref" maxlength="60" autocomplete="off" placeholder="ID du SMS de paiement"></div>
-        </div>
-        <div class="field"><label for="f-note">Note interne</label><input class="input" id="f-note" maxlength="200" autocomplete="off"></div>
+        <div class="field"><label for="f-pay">Moyen de paiement *</label>
+          <select class="input" id="f-pay">${Object.entries(state.payments).map(([k, v]) => `<option value="${k}">${h(v)}</option>`).join('')}</select></div>
+        <div class="field hidden" id="ref-field"><label for="f-ref">N° de la transaction *</label>
+          <input class="input" id="f-ref" maxlength="60" autocomplete="off" placeholder="Ex. 1234567890 (reçu par SMS)">
+          <span class="hint">Le numéro (ID) indiqué dans le SMS de confirmation du paiement. Il empêche qu'un même paiement serve pour deux tickets.</span></div>
         <button class="btn btn-green btn-block" id="sell-btn" ${closed ? 'disabled' : ''}>Générer le ticket</button>
-        <p class="hint muted">Une référence de paiement ne peut servir qu'une seule fois : impossible d'émettre deux tickets pour un même paiement.</p>
       </form>
       <div class="card preview-card" id="sell-preview">
         <h2>Aperçu</h2>
@@ -259,7 +312,11 @@ function pageSell() {
   const form = view.querySelector('#sell');
   const typeOf = () => form.querySelector('input[name=type]:checked').value;
   const pay = form.querySelector('#f-pay');
-  const refreshRef = () => (form.querySelector('#ref-star').textContent = pay.value === 'especes' ? '' : '*');
+  const refreshRef = () => {
+    const cash = pay.value === 'especes';
+    form.querySelector('#ref-field').classList.toggle('hidden', cash);
+    if (cash) form.querySelector('#f-ref').value = '';
+  };
   pay.onchange = refreshRef; refreshRef();
   showSpecimen(view.querySelector('#specimen'), 'solo');
   form.querySelectorAll('input[name=type]').forEach((r) => (r.onchange = () => {
@@ -276,7 +333,7 @@ function pageSell() {
       const { ticket } = await api('/api/tickets', { method: 'POST', body: {
         type: typeOf(), holder_name: form.querySelector('#f-name').value, partner_name: form.querySelector('#f-partner').value,
         holder_phone: form.querySelector('#f-phone').value, payment_method: pay.value,
-        payment_ref: form.querySelector('#f-ref').value, note: form.querySelector('#f-note').value,
+        payment_ref: form.querySelector('#f-ref').value,
       } });
       showCreated(ticket);
     } catch (ex) {
@@ -409,7 +466,7 @@ async function ticketDetail(id, onChange) {
     <img class="ticket-img print-area" id="tk-img" alt="Ticket">
     <div class="ticket-actions" id="acts"></div>
     <div class="grid grid-2 mt">
-      <div><h2 class="detail-h">Informations</h2><dl class="kv">
+      <div><div class="detail-head"><h2 class="detail-h">Informations</h2>${state.rights.sell ? `<button class="btn btn-ghost btn-sm" id="edit-t">${ICONS.edit} Modifier</button>` : ''}</div><dl class="kv">
         <dt>Titulaire</dt><dd><b>${h(holderOf(t))}</b></dd>
         <dt>Téléphone</dt><dd>${h(t.holder_phone || '—')}</dd>
         <dt>Type</dt><dd>${typePill(t)} ${fmtMoney(t.price)} ${h(state.settings.currency)}</dd>
@@ -427,6 +484,8 @@ async function ticketDetail(id, onChange) {
     </div>
     ${state.rights.revoke ? `<div class="ticket-actions" id="danger"></div>` : ''}`);
   hydrateFingerprints(m, [t.fingerprint], true);
+  const eb = m.querySelector('#edit-t');
+  if (eb) eb.onclick = () => editTicketModal(t, () => { onChange && onChange(); ticketDetail(id, onChange); });
   const img = m.querySelector('#tk-img');
   showTicket(img, t);
   ticketActions(m.querySelector('#acts'), t, img);
@@ -461,6 +520,7 @@ async function pageTeam() {
         <form id="uf"><div id="uf-err" class="alert alert-error hidden"></div>
           <div class="field"><label for="un">Nom affiché</label><input class="input" id="un" maxlength="50" required placeholder="Ex. Koffi (porte plage)"></div>
           <div class="field"><label for="uu">Identifiant de connexion</label><input class="input" id="uu" maxlength="30" required autocapitalize="none" placeholder="ex. koffi"></div>
+          <div class="field"><label for="up">Téléphone</label><input class="input" id="up" type="tel" maxlength="20" placeholder="Facultatif"></div>
           <div class="field"><label for="ur">Rôle</label><select class="input" id="ur">
             <option value="agent">Agent de contrôle — scanne les tickets à l'entrée</option>
             <option value="vendeur">Vendeur — génère et envoie les tickets</option>
@@ -474,11 +534,12 @@ async function pageTeam() {
     </div>
     <div class="card mt"><div class="table-wrap"><table class="table"><thead><tr><th>Membre</th><th>Rôle</th><th>Activité</th><th>Dernière connexion</th><th></th></tr></thead><tbody>
       ${users.map((u) => `<tr data-id="${u.id}">
-        <td><b>${h(u.display_name)}</b><br><span class="muted">@${h(u.username)}</span> ${u.active ? '' : '<span class="pill pill-bad">Désactivé</span>'}</td>
-        <td><select class="input" data-role ${u.id === state.me.id ? 'disabled' : ''}>${Object.entries(ROLE_LABEL).map(([k, v]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
+        <td><b>${h(u.display_name)}</b><br><span class="muted">@${h(u.username)}${u.phone ? ` · ${h(u.phone)}` : ''}</span> ${u.active ? '' : '<span class="pill pill-bad">Désactivé</span>'}</td>
+        <td class="nowrap">${h(ROLE_LABEL[u.role])}</td>
         <td class="nowrap">${u.sold} vendu(s)<br><span class="muted">${u.admitted} entrée(s) validée(s)</span></td>
         <td class="nowrap">${fmtDate(u.last_login_at)}</td>
-        <td class="nowrap">${u.id === state.me.id ? '<span class="muted">Vous</span>' : `
+        <td class="nowrap"><button class="btn btn-ghost btn-sm" data-edit>${ICONS.edit} Modifier</button>
+          ${u.id === state.me.id ? '<span class="muted">Vous</span>' : `
           <button class="btn btn-ghost btn-sm" data-reset>Nouveau mdp</button>
           <button class="btn ${u.active ? 'btn-danger' : 'btn-ghost'} btn-sm" data-toggle="${u.active ? 0 : 1}">${u.active ? 'Désactiver' : 'Réactiver'}</button>`}</td>
       </tr>`).join('')}</tbody></table></div></div>`;
@@ -491,17 +552,14 @@ async function pageTeam() {
     e.preventDefault();
     try {
       const r = await api('/api/users', { method: 'POST', body: {
-        display_name: view.querySelector('#un').value, username: view.querySelector('#uu').value, role: view.querySelector('#ur').value } });
+        display_name: view.querySelector('#un').value, username: view.querySelector('#uu').value,
+        phone: view.querySelector('#up').value, role: view.querySelector('#ur').value } });
       await pageTeam(); showSecret(r);
     } catch (ex) { const el = view.querySelector('#uf-err'); el.textContent = ex.message; el.classList.remove('hidden'); }
   };
   view.querySelectorAll('tr[data-id]').forEach((tr) => {
     const id = tr.dataset.id;
-    const sel = tr.querySelector('[data-role]');
-    sel.onchange = async () => {
-      try { await api(`/api/users/${id}`, { method: 'PATCH', body: { role: sel.value } }); toast('Rôle mis à jour'); }
-      catch (ex) { toast(ex.message, true); pageTeam(); }
-    };
+    tr.querySelector('[data-edit]').onclick = () => editMemberModal(users.find((u) => String(u.id) === id));
     const rb = tr.querySelector('[data-reset]');
     if (rb) rb.onclick = async () => {
       if (!confirm('Générer un nouveau mot de passe ? L’ancien ne fonctionnera plus.')) return;
@@ -513,6 +571,30 @@ async function pageTeam() {
       catch (ex) { toast(ex.message, true); }
     };
   });
+}
+
+function editMemberModal(u) {
+  const self = u.id === state.me.id;
+  const m = openModal(`${modalHead(`Modifier · ${h(u.display_name)}`)}
+    <form id="mf"><div id="mf-err" class="alert alert-error hidden"></div>
+      <div class="field"><label for="m-name">Nom affiché *</label><input class="input" id="m-name" maxlength="50" required value="${h(u.display_name)}"></div>
+      <div class="field"><label for="m-user">Identifiant de connexion *</label><input class="input" id="m-user" maxlength="30" required autocapitalize="none" value="${h(u.username)}"></div>
+      <div class="field"><label for="m-phone">Téléphone</label><input class="input" id="m-phone" type="tel" maxlength="20" value="${h(u.phone || '')}"></div>
+      <div class="field"><label for="m-role">Rôle</label><select class="input" id="m-role" ${self ? 'disabled' : ''}>
+        ${Object.entries(ROLE_LABEL).map(([k, v]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+        <span class="hint">${self ? 'Vous ne pouvez pas changer votre propre rôle.' : 'Un changement de rôle déconnecte le membre (il se reconnecte avec ses nouveaux droits).'}</span></div>
+      <button class="btn btn-block">Enregistrer</button></form>`, { small: true });
+  m.querySelector('#mf').onsubmit = async (e) => {
+    e.preventDefault();
+    const body = { display_name: m.querySelector('#m-name').value, username: m.querySelector('#m-user').value, phone: m.querySelector('#m-phone').value };
+    if (!self) body.role = m.querySelector('#m-role').value;
+    try {
+      await api(`/api/users/${u.id}`, { method: 'PATCH', body });
+      toast('Membre mis à jour');
+      if (self) { await loadMe(); renderChrome(); }
+      pageTeam();
+    } catch (ex) { formError(m.querySelector('#mf-err'), ex.message); }
+  };
 }
 
 // ------------------------------------------------------------------ Journal
@@ -582,4 +664,116 @@ function pageSettings() {
       showSpecimen(view.querySelector('#pv2'), 'couple');
     } catch (ex) { msg.className = 'alert alert-error'; msg.textContent = ex.message; }
   };
+}
+
+// ------------------------------------------------------------------ Mon profil (tous les rôles)
+function pageProfile() {
+  const me = state.me;
+  const R = state.rights;
+  const links = [
+    R.users && ['#/equipe', 'team', 'Équipe'],
+    R.audit && ['#/journal', 'log', 'Journal & alertes'],
+    R.settings && ['#/parametres', 'cog', 'Paramètres de l’événement'],
+    R.scan && ['/scan', 'scan', 'Contrôle d’entrée'],
+  ].filter(Boolean);
+  view.innerHTML = `
+    <div class="page-head"><div class="profile-head"><div class="avatar">${h(me.display_name.slice(0, 1).toUpperCase())}</div>
+      <div><h1>${h(me.display_name)}</h1><p>@${h(me.username)} · <b>${h(ROLE_LABEL[me.role])}</b></p></div></div></div>
+    <div class="grid grid-2">
+      <form class="card" id="pf"><h2>Mes informations</h2><div id="pf-msg" class="alert hidden"></div>
+        <div class="field"><label for="p-name">Nom affiché *</label><input class="input" id="p-name" maxlength="50" required value="${h(me.display_name)}"></div>
+        <div class="field"><label for="p-user">Identifiant de connexion *</label><input class="input" id="p-user" maxlength="30" required autocapitalize="none" value="${h(me.username)}">
+          <span class="hint">C'est ce que vous tapez pour vous connecter.</span></div>
+        <div class="field"><label for="p-phone">Téléphone</label><input class="input" id="p-phone" type="tel" maxlength="20" value="${h(me.phone || '')}"></div>
+        <button class="btn btn-block">Enregistrer</button>
+      </form>
+      <form class="card" id="pw"><h2>Mot de passe</h2><div id="pw-msg" class="alert hidden"></div>
+        <div class="field"><label for="pc">Mot de passe actuel</label><input class="input" id="pc" type="password" autocomplete="current-password" required></div>
+        <div class="field"><label for="pn">Nouveau mot de passe</label><input class="input" id="pn" type="password" autocomplete="new-password" minlength="8" required>
+          <span class="hint">8 caractères minimum. Vos autres appareils seront déconnectés.</span></div>
+        <div class="field"><label for="pn2">Confirmer le nouveau mot de passe</label><input class="input" id="pn2" type="password" autocomplete="new-password" minlength="8" required></div>
+        <button class="btn btn-block">Changer le mot de passe</button>
+      </form>
+    </div>
+    <div class="grid grid-2 mt">
+      <div class="card"><h2>Mon rôle</h2><p>${h(ROLE_DESC[me.role])}</p>
+        <dl class="kv"><dt>Compte créé</dt><dd>${fmtDate(me.created_at, false)}</dd><dt>Connexion</dt><dd>${fmtDate(me.last_login_at)}</dd></dl></div>
+      <div class="card"><div class="link-list">
+        <button type="button" id="install" class="hidden">${ICONS.install} Installer l’application sur ce téléphone</button>
+        ${links.map(([href, ic, label]) => `<a href="${href}" class="only-mobile-flex">${ICONS[ic]} ${label}</a>`).join('')}
+        <a href="#/apropos">${ICONS.info} À propos de Sésame</a>
+        <button type="button" id="out" class="danger">${ICONS.logout} Se déconnecter</button>
+      </div><p class="hint muted" id="install-hint"></p></div>
+    </div>`;
+
+  const show = (el, ok, text) => { el.className = 'alert ' + (ok ? 'alert-ok' : 'alert-error'); el.textContent = text; };
+  view.querySelector('#pf').onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = view.querySelector('#pf-msg');
+    try {
+      const r = await api('/api/me', { method: 'PATCH', body: {
+        display_name: view.querySelector('#p-name').value, username: view.querySelector('#p-user').value, phone: view.querySelector('#p-phone').value } });
+      state.me = r.user;
+      renderMe();
+      pageProfile();
+      show(view.querySelector('#pf-msg'), true, 'Profil enregistré.');
+    } catch (ex) { show(msg, false, ex.message); }
+  };
+  view.querySelector('#pw').onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = view.querySelector('#pw-msg');
+    const next = view.querySelector('#pn').value;
+    if (next !== view.querySelector('#pn2').value) { show(msg, false, 'Les deux nouveaux mots de passe ne sont pas identiques.'); return; }
+    try {
+      await api('/api/me/password', { method: 'POST', body: { current: view.querySelector('#pc').value, next } });
+      e.target.reset();
+      show(msg, true, 'Mot de passe modifié.');
+    } catch (ex) { show(msg, false, ex.message); }
+  };
+  view.querySelector('#out').onclick = logout;
+
+  // Installation de l'application (Android/Chrome : bouton ; iPhone : explication)
+  const btn = view.querySelector('#install');
+  const hint = view.querySelector('#install-hint');
+  const refresh = () => {
+    if (isInstalled()) { btn.classList.add('hidden'); hint.textContent = 'Application installée sur cet appareil.'; return; }
+    if (installPrompt) { btn.classList.remove('hidden'); hint.textContent = ''; return; }
+    hint.textContent = /iphone|ipad/i.test(navigator.userAgent)
+      ? 'Pour installer l’application : touchez Partager ⬆︎ puis « Sur l’écran d’accueil ».'
+      : 'Pour installer l’application : menu du navigateur ⋮ puis « Installer l’application » ou « Ajouter à l’écran d’accueil ».';
+  };
+  btn.onclick = async () => { if (await promptInstall()) toast('Installation en cours…'); refresh(); };
+  document.addEventListener('sesame:installable', refresh, { once: true });
+  refresh();
+}
+
+// ------------------------------------------------------------------ À propos
+function pageAbout() {
+  const a = state.app;
+  const s = state.settings;
+  view.innerHTML = `
+    <div class="card"><div class="about-hero"><img src="/img/logo-sesame.svg" alt="">
+      <div><div class="brand-name">Sésame</div><div class="muted">by HKF Staff — billetterie sécurisée</div>
+      <p class="mt"><span class="version-tag">Version ${h(a.version)}</span> <span class="muted">du ${h(fmtDate(a.released + 'T12:00:00Z', false))}</span></p></div></div></div>
+    <div class="grid grid-2 mt">
+      <div class="card"><h2>L’événement</h2><dl class="kv">
+        <dt>Nom</dt><dd><b>${h(s.event_name)}</b> — ${h(s.event_tagline)}</dd>
+        <dt>Date</dt><dd>${h(s.event_date)} · ${h(s.event_time)}</dd>
+        <dt>Lieu</dt><dd>${h(s.event_place)}</dd>
+        <dt>Tarifs</dt><dd>Solo ${fmtMoney(s.price_solo)} · Couple ${fmtMoney(s.price_couple)} ${h(s.currency)}</dd>
+        <dt>Organisateur</dt><dd>${h(s.organizer)}</dd></dl></div>
+      <div class="card"><h2>Comment Sésame protège les tickets</h2>
+        <ul class="plain-list">
+          <li><b>QR signé</b> : chaque QR porte une signature numérique (Ed25519) que seul le serveur sait produire. Un faux fait sur Photoshop ou un générateur de QR est refusé.</li>
+          <li><b>Une seule entrée</b> : au scan, le ticket est marqué « entré ». Une copie ou une capture d’écran du même ticket est refusée dès le 2<sup>e</sup> passage.</li>
+          <li><b>Empreinte de couleurs</b> : les 12 pastilles du ticket correspondent à celles affichées par le scanner : l’agent voit tout de suite un ticket retouché.</li>
+          <li><b>Un paiement = un ticket</b> : un même N° de transaction ne peut pas servir deux fois.</li>
+          <li><b>Tout est tracé</b> : ventes, modifications, envois, scans et connexions figurent au journal.</li>
+        </ul></div>
+    </div>
+    <div class="card mt"><h2>Informations techniques</h2><dl class="kv">
+      <dt>Application</dt><dd>${h(a.name)} ${h(a.version)}</dd>
+      <dt>Serveur</dt><dd>PHP ${h(a.php)} · base SQLite</dd>
+      <dt>Connecté</dt><dd>${h(state.me.display_name)} (${h(ROLE_LABEL[state.me.role])})</dd>
+      <dt>Réalisation</dt><dd>HKF Staff</dd></dl></div>`;
 }

@@ -1,6 +1,6 @@
 # Sésame by HKF
 
-**Billetterie infalsifiable pour _La Dernière Vague_, la beach party de fin d'année de HKF Staff.**
+**Billetterie infalsifiable pour _La Dernière Vague_, la beach party de fin d'année de HKF Staff — samedi 2 janvier 2027, 16h, plage de Fidjrossè.**
 
 Sésame génère des tickets signés, les envoie aux clients (WhatsApp, téléchargement, impression) et contrôle l'entrée avec un simple téléphone. **Chaque ticket ne passe qu'une seule fois** : les copies, les captures d'écran partagées et les faux faits sur Photoshop sont refusés.
 
@@ -34,10 +34,19 @@ Le plan complet (noms, identité visuelle, modèle de sécurité, parcours, feui
 Procédure, secrets et commandes serveur : **[docs/DEPLOIEMENT.md](docs/DEPLOIEMENT.md)**.
 
 Après la première connexion :
-1. Changez le mot de passe admin (lien « mot de passe » en bas du menu).
+1. **Mon profil** : changez le mot de passe admin, complétez vos infos.
 2. **Paramètres** : date, heure et lieu définitifs (les tickets se redessinent avec les nouvelles infos).
 3. **Équipe** : créez les comptes *vendeur* et *agent de contrôle* (mot de passe généré, affiché une seule fois).
 4. **Nouveau ticket** : vendez !
+
+### Sur téléphone : une application
+
+Sésame s'installe comme une application (menu du navigateur → « Installer l'application », ou sur iPhone : Partager → « Sur l'écran d'accueil »).
+Menu en bas : Accueil · Tickets · **Contrôle** (gros bouton central) · Vendre · Profil. Chaque membre (admin, vendeur, agent) a son profil : nom, identifiant, téléphone, mot de passe. La page **À propos** affiche la version.
+
+### Où sont les données ?
+
+Dans une base **SQLite** : un fichier sur le serveur (`~/apps/sesame/storage/sesame.db`) qui contient tickets, équipe et journal. Pas de MySQL à créer : PHP lit et écrit ce fichier directement. Il est sauvegardé automatiquement avant chaque mise à jour (30 dernières copies dans `storage/backups/`).
 
 ## Jour J : consignes aux agents
 

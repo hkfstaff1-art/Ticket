@@ -3,6 +3,7 @@ Options -Indexes
 DirectoryIndex index.php
 
 AddType application/wasm .wasm
+AddType application/manifest+json .webmanifest
 
 <IfModule mod_rewrite.c>
   RewriteEngine On

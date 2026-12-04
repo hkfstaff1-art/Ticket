@@ -30,6 +30,9 @@ function env(string $key, ?string $default = null): ?string
     return $v === false || $v === '' ? $default : $v;
 }
 
+define('SESAME_VERSION', '1.1.0');
+define('SESAME_RELEASED', '2026-12-04');
+
 define('SESAME_DATA', rtrim(env('DATA_DIR', SESAME_ROOT . '/storage'), '/\\'));
 define('SESAME_CODE_PREFIX', env('CODE_PREFIX', 'DV'));
 define('SESAME_SESSION_HOURS', (int) env('SESSION_TTL_HOURS', '14'));

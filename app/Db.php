@@ -10,10 +10,10 @@ final class Db
         'event_name' => 'La Dernière Vague',
         'event_tagline' => "Beach party de fin d'année",
         'organizer' => 'HKF Staff',
-        // Valeurs provisoires : à fixer dans « Paramètres » (les tickets se redessinent avec les nouvelles infos).
-        'event_date' => 'Décembre 2026',
-        'event_time' => 'À confirmer',
-        'event_place' => 'Plage — lieu bientôt annoncé',
+        // Modifiables dans « Paramètres » (les tickets se redessinent avec les nouvelles infos).
+        'event_date' => 'Samedi 2 janvier 2027',
+        'event_time' => '16h00',
+        'event_place' => 'Plage de Fidjrossè',
         'price_solo' => '3000',
         'price_couple' => '5000',
         'currency' => 'FCFA',
@@ -38,7 +38,7 @@ final class Db
         return $pdo;
     }
 
-    private const SCHEMA_VERSION = 1;
+    private const SCHEMA_VERSION = 2;
 
     public static function migrate(bool $force = false): void
     {
@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS users (
   username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
   display_name  TEXT NOT NULL,
   role          TEXT NOT NULL CHECK (role IN ('admin','vendeur','agent')),
+  phone         TEXT,
   pass_hash     TEXT NOT NULL,
   active        INTEGER NOT NULL DEFAULT 1,
   created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
@@ -118,6 +119,11 @@ SQL);
         $ins = self::pdo()->prepare('INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)');
         foreach (self::DEFAULT_SETTINGS as $k => $v) {
             $ins->execute([$k, $v]);
+        }
+        // v2 : téléphone des membres de l'équipe
+        $cols = array_column(self::all('PRAGMA table_info(users)'), 'name');
+        if (!in_array('phone', $cols, true)) {
+            self::pdo()->exec('ALTER TABLE users ADD COLUMN phone TEXT');
         }
         self::pdo()->exec('PRAGMA user_version = ' . self::SCHEMA_VERSION);
     }

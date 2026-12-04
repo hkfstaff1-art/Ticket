@@ -2,16 +2,22 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#002946">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Sésame">
   <title>Sésame by HKF</title>
   <link rel="icon" href="/img/logo-sesame.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/build/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/css/sesame.css">
 </head>
 <body>
   <header class="topbar">
-    <button class="burger" id="burger" aria-label="Menu"></button>
     <a class="brand" href="#/"><img src="/img/logo-sesame.svg" alt=""><span class="brand-name">Sésame</span></a>
+    <a class="avatar top-avatar" id="top-avatar" href="#/profil" aria-label="Mon profil"></a>
   </header>
   <div class="shell">
     <aside class="side" id="side">
@@ -27,6 +33,7 @@
     </aside>
     <main class="main" id="view" tabindex="-1"></main>
   </div>
+  <nav class="tabbar" id="tabbar" aria-label="Navigation"></nav>
   <div id="modal-root"></div>
   <script src="/build/ticket.js"></script>
   <script src="/js/common.js"></script>

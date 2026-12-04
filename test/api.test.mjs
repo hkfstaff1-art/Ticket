@@ -255,3 +255,57 @@ test('fichiers sensibles inaccessibles depuis le web', async () => {
     assert.notEqual(r.status, 200, p);
   }
 });
+
+test('profil : chacun modifie ses infos et son mot de passe ; identifiant unique', async () => {
+  const r = await admin.req('POST', '/api/users', { username: 'profil1', display_name: 'Profil', role: 'agent', phone: '+229 01 00 00 00' });
+  const c = new Client();
+  await c.login('profil1', r.data.password);
+  const up = await c.req('PATCH', '/api/me', { display_name: 'Profil Modifié', username: 'Profil.Deux', phone: '0197 00 00 00' });
+  assert.equal(up.status, 200);
+  assert.equal(up.data.user.display_name, 'Profil Modifié');
+  assert.equal(up.data.user.username, 'profil.deux');
+  assert.equal(up.data.user.phone, '0197000000');
+  assert.ok(up.data.app.version);
+  assert.equal((await c.req('PATCH', '/api/me', { username: 'vente1' })).status, 409);
+  assert.equal((await c.req('POST', '/api/me/password', { current: 'mauvais', next: 'nouveau-mdp-1' })).status, 400);
+  assert.equal((await c.req('POST', '/api/me/password', { current: r.data.password, next: 'nouveau-mdp-1' })).status, 200);
+  assert.equal((await new Client().login('profil.deux', 'nouveau-mdp-1')).status, 200);
+});
+
+test("équipe : l'admin modifie nom, identifiant, téléphone et rôle ; un vendeur ne peut pas", async () => {
+  const r = await admin.req('POST', '/api/users', { username: 'membre1', display_name: 'Membre', role: 'agent' });
+  const id = (await admin.req('GET', '/api/users')).data.users.find((u) => u.username === 'membre1').id;
+  assert.equal(r.status, 201);
+  const up = await admin.req('PATCH', `/api/users/${id}`, { display_name: 'Membre Plage', username: 'membre.plage', phone: '0160000000', role: 'vendeur' });
+  assert.equal(up.status, 200);
+  const u = (await admin.req('GET', '/api/users')).data.users.find((x) => x.id === id);
+  assert.deepEqual([u.display_name, u.username, u.phone, u.role], ['Membre Plage', 'membre.plage', '0160000000', 'vendeur']);
+  assert.equal((await vendeur.req('PATCH', `/api/users/${id}`, { display_name: 'Pirate' })).status, 403);
+});
+
+test('ticket : correction des infos ; paiement modifiable par un admin seulement ; QR inchangé', async () => {
+  const { data } = await sell({ type: 'couple', holder_name: 'Ama', partner_name: 'Kofi', holder_phone: '0100000001' });
+  const t = data.ticket;
+  const up = await vendeur.req('PATCH', `/api/tickets/${t.id}`, { holder_name: 'Amah', partner_name: 'Koffi', holder_phone: '0100000002' });
+  assert.equal(up.status, 200);
+  assert.deepEqual([up.data.ticket.holder_name, up.data.ticket.partner_name, up.data.ticket.holder_phone], ['Amah', 'Koffi', '0100000002']);
+  assert.equal(up.data.ticket.qr_payload, t.qr_payload);
+  assert.equal(up.data.ticket.type, 'couple');
+  assert.equal((await vendeur.req('PATCH', `/api/tickets/${t.id}`, { payment_method: 'mtn_momo', payment_ref: 'X1' })).status, 403);
+  assert.equal((await admin.req('PATCH', `/api/tickets/${t.id}`, { payment_method: 'mtn_momo', payment_ref: '' })).status, 400);
+  assert.equal((await admin.req('PATCH', `/api/tickets/${t.id}`, { payment_method: 'moov_money', payment_ref: 'REF-DOUBLE' })).status, 409);
+  const ok = await admin.req('PATCH', `/api/tickets/${t.id}`, { payment_method: 'mtn_momo', payment_ref: 'MTN-777' });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.ticket.payment_ref, 'MTN-777');
+  assert.equal((await agent.req('PATCH', `/api/tickets/${t.id}`, { holder_name: 'X' })).status, 403);
+  const hist = (await admin.req('GET', `/api/tickets/${t.id}`)).data.history;
+  assert.ok(hist.some((a) => a.action === 'ticket.modifie'));
+});
+
+test('application installable : manifeste et service worker servis', async () => {
+  const m = await new Client().req('GET', '/manifest.webmanifest');
+  assert.equal(m.status, 200);
+  const sw = await new Client().req('GET', '/sw.js');
+  assert.equal(sw.status, 200);
+  assert.ok(String(sw.data).includes("startsWith('/api/')"));
+});

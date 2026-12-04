@@ -51,6 +51,7 @@ function beep(ok) {
   $('auto').innerHTML = ICONS.bolt;
   $('torch').innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2h6l-1 7h-4zM10 9h4v13h-4z"/></svg>';
   $('back').innerHTML = ICONS.back;
+  $('profile').innerHTML = ICONS.user;
   renderAuto();
 
   const me = await api('/api/me');

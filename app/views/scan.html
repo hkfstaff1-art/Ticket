@@ -8,6 +8,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Contrôle d'entrée — Sésame</title>
   <link rel="icon" href="/img/logo-sesame.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/build/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/css/sesame.css">
 </head>
 <body class="scan-body">
@@ -27,6 +29,7 @@
       <button class="btn btn-ghost btn-outline-white" id="manual-btn"></button>
       <button class="scan-icon-btn" id="torch" aria-label="Lampe" title="Lampe" hidden></button>
       <button class="scan-icon-btn" id="auto" aria-pressed="false" title="Entrée automatique"></button>
+      <a class="scan-icon-btn" id="profile" href="/app#/profil" aria-label="Mon profil" title="Mon profil"></a>
       <button class="scan-icon-btn" id="logout" aria-label="Se déconnecter" title="Se déconnecter"></button>
     </footer>
   </div>

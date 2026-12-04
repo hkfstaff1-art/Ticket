@@ -92,7 +92,11 @@ Mascotte HKF : « joie » sur le ticket, « pouce levé » quand un ticket est v
 | Nouveau ticket | Formulaire, aperçu, génération, envoi WhatsApp / partage / téléchargement / impression | admin, vendeur |
 | Tickets | Recherche (nom, code, téléphone, référence, n°), filtres, détail + historique, ré-envoi, annulation / rétablissement, export CSV | admin (vendeur sans annulation ni export) |
 | Contrôle d'entrée | Scanner caméra, saisie manuelle, entrée auto, lampe, compteur | admin, agent |
-| Équipe | Création de comptes (mot de passe généré), rôles, désactivation, réinitialisation | admin |
+| Équipe | Création de comptes (mot de passe généré), modification (nom, identifiant, téléphone, rôle), désactivation, réinitialisation | admin |
+| Correction d'un ticket | Nom(s), téléphone ; moyen de paiement et N° de transaction (admin). Type, code et N° jamais modifiables (scellés dans le QR). Tracé au journal | admin, vendeur |
+| Mon profil | Nom, identifiant, téléphone, mot de passe, installation de l'application | tous |
+| À propos | Version, événement, explication de la sécurité | tous |
+| Application mobile (PWA) | Installable, menu en bas avec le Contrôle en bouton central | tous |
 | Journal & alertes | Toutes les actions tracées (ventes, téléchargements, scans, fraudes, connexions) | admin |
 | Paramètres | Nom, accroche, date, heure, lieu, prix, devise, ouverture des ventes, aperçu du ticket | admin |
 

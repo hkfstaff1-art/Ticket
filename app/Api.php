@@ -22,12 +22,14 @@ final class Api
             ['POST', '#^/api/login$#', 'login'],
             ['POST', '#^/api/logout$#', 'logout'],
             ['GET', '#^/api/me$#', 'me'],
+            ['PATCH', '#^/api/me$#', 'updateMe'],
             ['POST', '#^/api/me/password$#', 'changePassword'],
             ['PUT', '#^/api/settings$#', 'saveSettings'],
             ['POST', '#^/api/tickets$#', 'createTicket'],
             ['GET', '#^/api/tickets$#', 'listTickets'],
             ['GET', '#^/api/tickets/export\.csv$#', 'exportCsv'],
             ['GET', '#^/api/tickets/(\d+)$#', 'showTicket'],
+            ['PATCH', '#^/api/tickets/(\d+)$#', 'updateTicket'],
             ['POST', '#^/api/tickets/(\d+)/downloaded$#', 'downloaded'],
             ['POST', '#^/api/tickets/(\d+)/revoke$#', 'revoke'],
             ['POST', '#^/api/tickets/(\d+)/restore$#', 'restore'],
@@ -92,7 +94,55 @@ final class Api
     private static function me(): array
     {
         Auth::require();
-        return ['user' => Auth::$user, 'rights' => Auth::rights(), 'settings' => Db::settings(), 'payment_methods' => self::PAYMENT_METHODS];
+        $u = Db::one('SELECT id, username, display_name, role, phone, created_at, last_login_at FROM users WHERE id = ?', [Auth::$user['id']]);
+        $u['id'] = (int) $u['id'];
+        return [
+            'user' => $u, 'rights' => Auth::rights(), 'settings' => Db::settings(), 'payment_methods' => self::PAYMENT_METHODS,
+            'app' => ['name' => 'Sésame by HKF', 'version' => SESAME_VERSION, 'released' => SESAME_RELEASED, 'php' => PHP_VERSION],
+        ];
+    }
+
+    /** Chacun modifie son propre profil (nom affiché, identifiant, téléphone). */
+    private static function updateMe(): array
+    {
+        Auth::require();
+        $body = Http::body();
+        $me = Db::one('SELECT * FROM users WHERE id = ?', [Auth::$user['id']]);
+        $display = array_key_exists('display_name', $body) ? Http::str($body['display_name'], 50, true, 'Nom affiché') : $me['display_name'];
+        $username = array_key_exists('username', $body) ? self::validUsername($body['username'], (int) $me['id']) : $me['username'];
+        $phone = array_key_exists('phone', $body) ? self::phone($body['phone']) : $me['phone'];
+        Db::run('UPDATE users SET display_name = ?, username = ?, phone = ? WHERE id = ?', [$display, $username, $phone, $me['id']]);
+        Auth::audit('profil.modifie', 'info', null, self::diff($me, ['display_name' => $display, 'username' => $username, 'phone' => $phone]));
+        return self::me();
+    }
+
+    private static function validUsername(mixed $v, ?int $exceptId = null): string
+    {
+        $username = mb_strtolower(Http::str($v, 30, true, 'Identifiant'));
+        if (!preg_match('/^[a-z0-9._-]{3,30}$/', $username)) {
+            throw new HttpError(400, 'Identifiant : 3 à 30 caractères (lettres, chiffres, . _ -)');
+        }
+        if (Db::value('SELECT 1 FROM users WHERE username = ? AND id <> ?', [$username, $exceptId ?? 0])) {
+            throw new HttpError(409, 'Cet identifiant est déjà utilisé');
+        }
+        return $username;
+    }
+
+    private static function phone(mixed $v): ?string
+    {
+        return preg_replace('/[^\d+]/', '', Http::str($v, 20, false, 'Téléphone')) ?: null;
+    }
+
+    /** @return array<string,array{0:mixed,1:mixed}> champs modifiés : [avant, après] */
+    private static function diff(array $before, array $after): array
+    {
+        $out = [];
+        foreach ($after as $k => $v) {
+            if ((string) ($before[$k] ?? '') !== (string) ($v ?? '')) {
+                $out[$k] = ($before[$k] ?? '∅') . ' → ' . ($v ?? '∅');
+            }
+        }
+        return $out;
     }
 
     private static function changePassword(): array
@@ -210,7 +260,7 @@ final class Api
         if ($method !== 'especes' && $ref === null) {
             throw new HttpError(400, 'La référence de la transaction est obligatoire pour un paiement mobile / virement');
         }
-        $note = Http::str(Http::input('note'), 200, false, 'Note') ?: null;
+        $note = null; // champ « note interne » retiré de l'interface
         $price = (int) ($type === 'couple' ? $s['price_couple'] : $s['price_solo']);
         $max = $type === 'couple' ? 2 : 1;
 
@@ -288,6 +338,52 @@ final class Api
             'history' => Db::all('SELECT a.at, a.action, a.level, a.details, u.display_name AS who FROM audit a
                 LEFT JOIN users u ON u.id = a.user_id WHERE a.ticket_id = ? ORDER BY a.id DESC LIMIT 100', [$id]),
         ];
+    }
+
+    /**
+     * Correction des informations d'un ticket (faute de frappe, téléphone...).
+     * Le type (Solo/Couple), le code et le numéro ne changent jamais : ils sont signés dans le QR.
+     * Vendeur : nom, partenaire, téléphone. Admin : en plus, moyen de paiement et référence.
+     */
+    private static function updateTicket(int $id): array
+    {
+        Auth::require('sell');
+        $t = self::ticket($id);
+        $body = Http::body();
+        $new = [
+            'holder_name' => array_key_exists('holder_name', $body) ? Http::str($body['holder_name'], 50, true, 'Nom du titulaire') : $t['holder_name'],
+            'partner_name' => $t['type'] === 'couple' && array_key_exists('partner_name', $body)
+                ? (Http::str($body['partner_name'], 50, false, 'Nom du/de la partenaire') ?: null) : $t['partner_name'],
+            'holder_phone' => array_key_exists('holder_phone', $body) ? self::phone($body['holder_phone']) : $t['holder_phone'],
+            'payment_method' => $t['payment_method'],
+            'payment_ref' => $t['payment_ref'],
+        ];
+        if (Auth::can('revoke')) {
+            if (array_key_exists('payment_method', $body)) {
+                if (!isset(self::PAYMENT_METHODS[$body['payment_method']])) {
+                    throw new HttpError(400, 'Moyen de paiement invalide');
+                }
+                $new['payment_method'] = $body['payment_method'];
+            }
+            if (array_key_exists('payment_ref', $body)) {
+                $new['payment_ref'] = Http::str($body['payment_ref'], 60, false, 'Référence de paiement') ?: null;
+            }
+            if ($new['payment_method'] !== 'especes' && $new['payment_ref'] === null) {
+                throw new HttpError(400, 'La référence de la transaction est obligatoire pour un paiement mobile / virement');
+            }
+            if ($new['payment_ref'] !== null && Db::value('SELECT code FROM tickets WHERE payment_method = ? AND payment_ref = ? AND id <> ?', [$new['payment_method'], $new['payment_ref'], $id])) {
+                throw new HttpError(409, 'Cette référence de paiement a déjà servi pour un autre ticket.');
+            }
+        } elseif (array_key_exists('payment_method', $body) || array_key_exists('payment_ref', $body)) {
+            throw new HttpError(403, 'Seul un admin peut modifier le paiement');
+        }
+        $changes = self::diff($t, $new);
+        if ($changes) {
+            Db::run('UPDATE tickets SET holder_name = ?, partner_name = ?, holder_phone = ?, payment_method = ?, payment_ref = ? WHERE id = ?',
+                [$new['holder_name'], $new['partner_name'], $new['holder_phone'], $new['payment_method'], $new['payment_ref'], $id]);
+            Auth::audit('ticket.modifie', 'warn', $id, $changes);
+        }
+        return ['ticket' => self::publicTicket(self::ticket($id))];
     }
 
     private static function checkinsOf(int $id): array
@@ -485,7 +581,7 @@ final class Api
     {
         Auth::require('users');
         return ['users' => array_map(fn ($u) => ['id' => (int) $u['id'], 'active' => (int) $u['active'], 'sold' => (int) $u['sold'], 'admitted' => (int) $u['admitted']] + $u,
-            Db::all('SELECT u.id, u.username, u.display_name, u.role, u.active, u.created_at, u.last_login_at,
+            Db::all('SELECT u.id, u.username, u.display_name, u.role, u.phone, u.active, u.created_at, u.last_login_at,
                 (SELECT COUNT(*) FROM tickets t WHERE t.created_by = u.id) AS sold,
                 (SELECT COALESCE(SUM(count),0) FROM checkins c WHERE c.user_id = u.id) AS admitted
                 FROM users u ORDER BY u.active DESC, u.role, u.display_name'))];
@@ -494,20 +590,15 @@ final class Api
     private static function createUser(): array
     {
         Auth::require('users');
-        $username = mb_strtolower(Http::str(Http::input('username'), 30, true, 'Identifiant'));
-        if (!preg_match('/^[a-z0-9._-]{3,30}$/', $username)) {
-            throw new HttpError(400, 'Identifiant : 3 à 30 caractères (lettres, chiffres, . _ -)');
-        }
+        $username = self::validUsername(Http::input('username'));
+        $phone = self::phone(Http::input('phone'));
         $display = Http::str(Http::input('display_name'), 50, true, 'Nom affiché');
         $role = Http::input('role');
         if (!in_array($role, self::ROLES, true)) {
             throw new HttpError(400, 'Rôle invalide');
         }
-        if (Db::value('SELECT 1 FROM users WHERE username = ?', [$username])) {
-            throw new HttpError(409, 'Cet identifiant existe déjà');
-        }
         $password = Security::randomPassword();
-        Db::run('INSERT INTO users(username, display_name, role, pass_hash) VALUES (?, ?, ?, ?)', [$username, $display, $role, Security::hashPassword($password)]);
+        Db::run('INSERT INTO users(username, display_name, role, phone, pass_hash) VALUES (?, ?, ?, ?, ?)', [$username, $display, $role, $phone, Security::hashPassword($password)]);
         Auth::audit('utilisateur.cree', 'info', null, ['username' => $username, 'role' => $role]);
         http_response_code(201);
         return ['username' => $username, 'password' => $password];
@@ -521,6 +612,8 @@ final class Api
         $role = $body['role'] ?? $u['role'];
         $active = array_key_exists('active', $body) ? ($body['active'] ? 1 : 0) : (int) $u['active'];
         $display = array_key_exists('display_name', $body) ? Http::str($body['display_name'], 50, true, 'Nom affiché') : $u['display_name'];
+        $username = array_key_exists('username', $body) ? self::validUsername($body['username'], $id) : $u['username'];
+        $phone = array_key_exists('phone', $body) ? self::phone($body['phone']) : $u['phone'];
         if (!in_array($role, self::ROLES, true)) {
             throw new HttpError(400, 'Rôle invalide');
         }
@@ -531,11 +624,11 @@ final class Api
         if ($u['role'] === 'admin' && $u['active'] && ($role !== 'admin' || !$active) && $admins <= 1) {
             throw new HttpError(400, 'Il doit rester au moins un admin actif');
         }
-        Db::run('UPDATE users SET role = ?, active = ?, display_name = ? WHERE id = ?', [$role, $active, $display, $id]);
+        Db::run('UPDATE users SET role = ?, active = ?, display_name = ?, username = ?, phone = ? WHERE id = ?', [$role, $active, $display, $username, $phone, $id]);
         if (!$active || $role !== $u['role']) {
             Db::run('DELETE FROM sessions WHERE user_id = ?', [$id]);
         }
-        Auth::audit('utilisateur.modifie', 'warn', null, ['username' => $u['username'], 'role' => $role, 'active' => $active]);
+        Auth::audit('utilisateur.modifie', 'warn', null, ['membre' => $u['username']] + self::diff($u, ['display_name' => $display, 'username' => $username, 'phone' => $phone, 'role' => $role, 'active' => $active]));
         return ['ok' => true];
     }
 
