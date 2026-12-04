@@ -25,6 +25,12 @@ final class Security
     private static ?array $keys = null;
 
     // ------------------------------------------------------------------ Clés
+    /** SESAME_CRYPTO=openssl force OpenSSL (tests CI : même moteur que le serveur Hostinger, sans sodium). */
+    private static function sodium(): bool
+    {
+        return env('SESAME_CRYPTO') !== 'openssl' && function_exists('sodium_crypto_sign_detached');
+    }
+
     public static function keyPath(): string
     {
         return SESAME_DATA . '/keys/ticket-signing-ed25519.json';
@@ -73,7 +79,7 @@ final class Security
 
     private static function publicFromSeed(string $seed): string
     {
-        if (function_exists('sodium_crypto_sign_seed_keypair')) {
+        if (self::sodium()) {
             return sodium_crypto_sign_publickey(sodium_crypto_sign_seed_keypair($seed));
         }
         $key = openssl_pkey_get_private(self::privatePem($seed));
@@ -103,7 +109,7 @@ final class Security
     private static function sign(string $msg): string
     {
         $k = self::keys();
-        if (function_exists('sodium_crypto_sign_detached')) {
+        if (self::sodium()) {
             return sodium_crypto_sign_detached($msg, sodium_crypto_sign_secretkey(sodium_crypto_sign_seed_keypair($k['seed'])));
         }
         if (!openssl_sign($msg, $sig, openssl_pkey_get_private(self::privatePem($k['seed'])), 0)) {
@@ -115,7 +121,7 @@ final class Security
     private static function verify(string $msg, string $sig): bool
     {
         $k = self::keys();
-        if (function_exists('sodium_crypto_sign_verify_detached')) {
+        if (self::sodium()) {
             return sodium_crypto_sign_verify_detached($sig, $msg, $k['pub']);
         }
         return openssl_verify($msg, $sig, openssl_pkey_get_public(self::publicPem($k['pub'])), 0) === 1;

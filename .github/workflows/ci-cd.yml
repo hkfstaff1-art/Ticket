@@ -25,12 +25,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Comme sur Hostinger : PHP 8.4 SANS sodium → la signature passe par OpenSSL.
-      - name: PHP 8.4 (sans sodium, comme le serveur)
+      - name: PHP 8.4
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          extensions: pdo_sqlite, sqlite3, mbstring, openssl, :sodium
+          extensions: pdo_sqlite, sqlite3, mbstring, openssl
           coverage: none
 
       - name: Node 24
@@ -45,7 +44,10 @@ jobs:
       - name: Dépendances
         run: npm ci
 
-      - name: Tests (build + API + rendu)
+      # Comme sur Hostinger (pas de sodium) : signature forcée sur OpenSSL.
+      - name: Tests (build + API + rendu), signature OpenSSL
+        env:
+          SESAME_CRYPTO: openssl
         run: npm test
 
       - name: Audit de sécurité des dépendances
