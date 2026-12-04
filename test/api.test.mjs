@@ -309,3 +309,9 @@ test('application installable : manifeste et service worker servis', async () =>
   assert.equal(sw.status, 200);
   assert.ok(String(sw.data).includes("startsWith('/api/')"));
 });
+
+test('les pages chargent JS et CSS avec un marqueur de version (anti-cache après déploiement)', async () => {
+  const r = await new Client().req('GET', '/connexion');
+  assert.match(r.data, /href="\/css\/sesame\.css\?v=[0-9a-f]{10}"/);
+  assert.match(r.data, /src="\/js\/login\.js\?v=[0-9a-f]{10}"/);
+});

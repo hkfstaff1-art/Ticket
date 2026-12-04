@@ -163,8 +163,8 @@ jobs:
           for i in 1 2 3 4 5; do
             if curl -fsS --max-time 15 "$APP_URL/api/health" | grep -q '"ok":true' \
               && curl -fsS --max-time 15 "$APP_URL/connexion" | grep -q 'Sésame' \
-              && curl -fsS --max-time 15 -o /dev/null "$APP_URL/build/ticket.js" \
-              && curl -fsS --max-time 15 -o /dev/null "$APP_URL/build/resvg.wasm"; then ok=1; break; fi
+              && curl -fsS --max-time 15 -o /dev/null "$APP_URL/build/ticket.js?v=$GITHUB_SHA" \
+              && curl -fsS --max-time 15 -o /dev/null "$APP_URL/build/resvg.wasm?v=$GITHUB_SHA"; then ok=1; break; fi
             sleep 5
           done
           [ -n "$ok" ] || { echo "::error::$APP_URL ne répond pas correctement après le déploiement"; exit 1; }

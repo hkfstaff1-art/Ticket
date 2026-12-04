@@ -111,4 +111,6 @@ async function promptInstall() {
   installPrompt = null;
   return outcome === 'accepted';
 }
-if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
+// Même marqueur de version que la page (?v=...) : un nouveau déploiement installe aussitôt le nouveau service worker.
+const ASSET_VERSION = new URL(document.currentScript ? document.currentScript.src : location.href).searchParams.get('v') || '';
+if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js' + (ASSET_VERSION ? '?v=' + ASSET_VERSION : '')).catch(() => {});

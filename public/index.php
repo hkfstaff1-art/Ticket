@@ -38,7 +38,12 @@ try {
     $page = static function (string $view): never {
         header('Content-Type: text/html; charset=utf-8');
         header('Cache-Control: no-store');
-        readfile(dirname(__DIR__) . "/app/views/$view.html");
+        // Version des fichiers JS/CSS dans l'URL : après chaque déploiement, le CDN d'Hostinger et les
+        // navigateurs chargent immédiatement les nouveaux fichiers au lieu d'une copie en cache.
+        $v = substr(md5(implode('|', array_map(static fn (string $f) => (string) @filemtime(__DIR__ . $f),
+            ['/css/sesame.css', '/js/common.js', '/js/app.js', '/js/scan.js', '/js/login.js', '/build/ticket.js', '/sw.js']))), 0, 10);
+        echo preg_replace('#(src|href)="(/(?:css|js|build|vendor)/[^"?]+.(?:css|js))"#', '$1="$2?v=' . $v . '"',
+            (string) file_get_contents(dirname(__DIR__) . "/app/views/$view.html"));
         exit;
     };
 
