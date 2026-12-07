@@ -391,6 +391,27 @@ body.scan-body { background: #000; color: #fff; overflow: hidden; height: 100dvh
 /* Tickets papier : planche A4, 4 tickets par page, traits de coupe */
 .pill-paper { background: var(--cream); color: #8a5a00; border: 1px solid var(--gold); }
 .row-actions { display: flex; flex-wrap: wrap; gap: 6px; min-width: 220px; }
+.row-actions.row-actions-sm { min-width: 0; flex-wrap: nowrap; }
+.row-actions .btn svg { width: 16px; height: 16px; }
+
+/* Fenêtres de confirmation dans l'application (au-dessus d'une fenêtre ouverte) */
+.modal-bg.dialog-layer { z-index: 55; }
+.dialog h2 { font-size: 19px; margin-bottom: 8px; }
+.dialog-msg { color: var(--muted, #5b6b7a); margin: 0 0 14px; line-height: 1.5; }
+.dialog .field { margin-bottom: 14px; }
+.dialog-err { color: var(--red); }
+.dialog-btns { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+@media (max-width: 520px) {
+  .modal-bg.dialog-layer { align-items: flex-end; padding: 0; }
+  .modal-bg.dialog-layer .dialog { border-radius: 20px 20px 0 0; max-width: none; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+  .dialog-btns .btn { flex: 1; }
+}
+
+/* Pagination (10 par page) */
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 4px 2px; flex-wrap: wrap; }
+.pager-info { color: var(--muted, #5b6b7a); font-size: 13px; text-align: center; flex: 1; }
+.pager .btn[disabled] { opacity: .4; cursor: default; }
+.back-btn { margin-bottom: 12px; }
 .paper-stat { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .print-sheet { display: none; }
 @page { size: A4 portrait; margin: 8mm; }

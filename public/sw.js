@@ -1,7 +1,7 @@
 /* Sésame — service worker : rend l'application installable et rapide à ouvrir.
  * Règle de sécurité : l'API (/api/...) n'est JAMAIS mise en cache ; les pages passent d'abord par le réseau
  * (session vérifiée par le serveur), le cache ne sert qu'en secours si le réseau coupe. */
-const VERSION = 'sesame-v1.3.0';
+const VERSION = 'sesame-v1.3.1';
 const STATIC = [
   '/css/sesame.css', '/js/common.js', '/js/app.js', '/js/scan.js', '/js/login.js',
   '/build/ticket.js', '/build/resvg.wasm', '/vendor/jsQR.js',

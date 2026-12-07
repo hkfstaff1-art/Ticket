@@ -185,6 +185,69 @@ function closeModal() {
 }
 const modalHead = (title) => `<div class="modal-head"><h2>${title}</h2><button class="close-x" data-close aria-label="Fermer">✕</button></div>`;
 
+/**
+ * Fenêtre de confirmation dans l'application (remplace confirm() / prompt() du navigateur).
+ * Elle s'ouvre AU-DESSUS d'une éventuelle fenêtre déjà ouverte, sans la fermer.
+ * Renvoie true (confirmation), le texte saisi (si `input`), ou null (annulé).
+ */
+function askDialog({ title, message = '', okLabel = 'Confirmer', danger = false, input = null }) {
+  return new Promise((resolve) => {
+    const layer = document.createElement('div');
+    layer.className = 'modal-bg dialog-layer';
+    layer.innerHTML = `<form class="modal modal-sm dialog" role="alertdialog" aria-modal="true" aria-labelledby="dlg-t" novalidate>
+      <h2 id="dlg-t">${h(title)}</h2>
+      ${message ? `<p class="dialog-msg">${h(message)}</p>` : ''}
+      ${input ? `<div class="field"><label for="dlg-in">${h(input.label)}${input.required ? ' *' : ''}</label>
+        <input class="input" id="dlg-in" maxlength="${input.maxlength || 200}" placeholder="${h(input.placeholder || '')}" value="${h(input.value || '')}" autocomplete="off">
+        <span class="hint dialog-err hidden">Ce champ est obligatoire.</span></div>` : ''}
+      <div class="dialog-btns"><button type="button" class="btn btn-ghost" data-no>Annuler</button>
+        <button class="btn ${danger ? 'btn-danger' : ''}" data-yes>${h(okLabel)}</button></div></form>`;
+    document.body.appendChild(layer);
+    const form = layer.querySelector('form');
+    const field = layer.querySelector('#dlg-in');
+    const done = (v) => { document.removeEventListener('keydown', onKey, true); layer.remove(); resolve(v); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } };
+    document.addEventListener('keydown', onKey, true);
+    layer.addEventListener('click', (e) => { if (e.target === layer) done(null); });
+    layer.querySelector('[data-no]').onclick = () => done(null);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      if (!field) return done(true);
+      const v = field.value.trim();
+      if (input.required && !v) { layer.querySelector('.dialog-err').classList.remove('hidden'); field.focus(); return; }
+      done(v);
+    };
+    (field || layer.querySelector('[data-yes]')).focus();
+  });
+}
+const confirmDialog = (title, message, opts = {}) => askDialog({ title, message, ...opts }).then((v) => v === true);
+
+/**
+ * Pagination (10 par page). `render(pageItems, offset)` renvoie le HTML de la page ; `after(pageItems)` branche
+ * les boutons après chaque affichage. La barre de pages est ajoutée dessous.
+ */
+function paginate(container, items, render, after, perPage = 10) {
+  let page = 0;
+  const pages = Math.max(1, Math.ceil(items.length / perPage));
+  const draw = () => {
+    const start = page * perPage;
+    const slice = items.slice(start, start + perPage);
+    container.innerHTML = render(slice, start) + (pages > 1 ? `
+      <nav class="pager" aria-label="Pages">
+        <button type="button" class="btn btn-ghost btn-sm" data-pg="prev" ${page === 0 ? 'disabled' : ''} aria-label="Page précédente">‹ Préc.</button>
+        <span class="pager-info">${start + 1}–${Math.min(start + perPage, items.length)} sur ${items.length} · page ${page + 1}/${pages}</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-pg="next" ${page >= pages - 1 ? 'disabled' : ''} aria-label="Page suivante">Suiv. ›</button>
+      </nav>` : '');
+    container.querySelectorAll('[data-pg]').forEach((b) => (b.onclick = () => {
+      page += b.dataset.pg === 'next' ? 1 : -1;
+      draw();
+      container.scrollIntoView({ block: 'nearest' });
+    }));
+    if (after) after(slice);
+  };
+  draw();
+}
+
 /** Affiche une erreur dans le bandeau d'un formulaire. */
 function formError(el, msg) { el.textContent = msg; el.classList.remove('hidden'); }
 
@@ -238,7 +301,7 @@ function photoEditor(container, user, endpoint, onChange) {
     };
     const del = container.querySelector('[data-del]');
     if (del) del.onclick = async () => {
-      if (!confirm('Retirer la photo ?')) return;
+      if (!(await confirmDialog('Retirer la photo ?', 'L’initiale du nom sera affichée à la place.', { okLabel: 'Retirer', danger: true }))) return;
       try { await api(endpoint, { method: 'DELETE' }); user.avatar_v = null; draw(); onChange && onChange(); }
       catch (ex) { toast(ex.message, true); }
     };
@@ -454,18 +517,7 @@ function ticketActions(container, t, img) {
     window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
     toast(phone ? 'Joignez l’image téléchargée au message' : 'Choisissez le contact, puis joignez l’image');
   };
-  container.querySelector('[data-a=dl]').onclick = async (e) => {
-    const btn = e.currentTarget;
-    btn.disabled = true;
-    try {
-      const url = URL.createObjectURL(await ticketBlob(t));
-      const a = document.createElement('a');
-      a.href = url; a.download = ticketFileName(t);
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-      logDownload(t, 'telechargement');
-    } catch (ex) { toast(ex.message, true); } finally { btn.disabled = false; }
-  };
+  container.querySelector('[data-a=dl]').onclick = (e) => downloadTicket(t, e.currentTarget);
   container.querySelector('[data-a=print]').onclick = async () => {
     try {
       await showTicket(img, t, 2000);
@@ -482,6 +534,32 @@ function ticketActions(container, t, img) {
       logDownload(t, 'partage');
     } catch (ex) { if (ex.name !== 'AbortError') toast(ex.message, true); }
   };
+}
+
+/** Télécharge l'image PNG du ticket (dessinée dans le navigateur) et l'inscrit au journal. */
+async function downloadTicket(t, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const url = URL.createObjectURL(await ticketBlob(t));
+    const a = document.createElement('a');
+    a.href = url; a.download = ticketFileName(t);
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    logDownload(t, 'telechargement');
+    toast(`Ticket N° ${fmtSerial(t.serial)} téléchargé`);
+  } catch (ex) { toast(ex.message, true); } finally { if (btn) btn.disabled = false; }
+}
+
+/** Boutons « Voir » et « Télécharger » d'une ligne de tableau de tickets. */
+const ticketRowButtons = (t) => `<div class="row-actions row-actions-sm">
+  <button type="button" class="btn btn-ghost btn-sm" data-view="${t.id}">${ICONS.eye} Voir</button>
+  <button type="button" class="btn btn-sm" data-dl="${t.id}" title="Télécharger l’image du ticket" aria-label="Télécharger le ticket N° ${fmtSerial(t.serial)}">${ICONS.download}</button></div>`;
+function bindTicketRowButtons(root, tickets, onView) {
+  root.querySelectorAll('[data-view]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); onView(Number(b.dataset.view)); }));
+  root.querySelectorAll('[data-dl]').forEach((b) => (b.onclick = (e) => {
+    e.stopPropagation();
+    downloadTicket(tickets.find((x) => String(x.id) === b.dataset.dl), b);
+  }));
 }
 
 function shareMessage(t) {
@@ -521,18 +599,21 @@ async function pageTickets() {
     view.querySelector('#count').textContent = `${tickets.length} ticket(s)`;
     const tbl = view.querySelector('#tbl');
     if (!tickets.length) { tbl.innerHTML = '<div class="empty"><img src="/img/mascotte/09_reflechit.svg" alt="">Aucun ticket trouvé.</div>'; return; }
-    tbl.innerHTML = `<table class="table"><thead><tr><th>N°</th><th>Code</th><th>Titulaire</th><th>Type</th><th>Paiement</th><th>Vendu</th><th>Statut</th><th>Empreinte</th></tr></thead>
-      <tbody>${tickets.map((t, i) => `<tr class="clickable" data-id="${t.id}" tabindex="0">
+    paginate(tbl, tickets, (rows) => `<table class="table"><thead><tr><th>N°</th><th>Code</th><th>Titulaire</th><th>Type</th><th>Paiement</th><th>Vendu</th><th>Statut</th><th>Empreinte</th><th></th></tr></thead>
+      <tbody>${rows.map((t, i) => `<tr class="clickable" data-id="${t.id}" tabindex="0">
         <td class="mono">${fmtSerial(t.serial)}</td><td class="code">${h(t.code)}</td>
         <td><b>${h(holderOf(t))}</b><br><span class="muted">${h(t.holder_phone || '')}</span></td>
         <td>${typePill(t)}${paperPill(t)}</td><td>${h(t.payment_method_label)}<br><span class="muted">${h(t.payment_ref || '')}</span></td>
         <td class="nowrap">${fmtDate(t.created_at)}<br><span class="muted">${h(t.created_by_name)}</span></td>
         <td>${statusPill(t)}${t.replay_attempts ? ` <span class="pill pill-bad" title="Présenté après utilisation">⚠ ${t.replay_attempts}</span>` : ''}</td>
-        <td><span data-fp="${i}"></span></td></tr>`).join('')}</tbody></table>`;
-    hydrateFingerprints(tbl, tickets.map((t) => t.fingerprint));
-    tbl.querySelectorAll('tr[data-id]').forEach((tr) => {
-      tr.onclick = () => ticketDetail(Number(tr.dataset.id), load);
-      tr.onkeydown = (e) => { if (e.key === 'Enter') tr.click(); };
+        <td><span data-fp="${i}"></span></td><td>${ticketRowButtons(t)}</td></tr>`).join('')}</tbody></table>`,
+    (rows) => {
+      hydrateFingerprints(tbl, rows.map((t) => t.fingerprint));
+      tbl.querySelectorAll('tr[data-id]').forEach((tr) => {
+        tr.onclick = () => ticketDetail(Number(tr.dataset.id), load);
+        tr.onkeydown = (e) => { if (e.key === 'Enter' && e.target === tr) tr.click(); };
+      });
+      bindTicketRowButtons(tbl, rows, (id) => ticketDetail(id, load));
     });
   };
   view.querySelector('#q').oninput = () => { clearTimeout(timer); timer = setTimeout(load, 250); };
@@ -544,9 +625,10 @@ async function pageTickets() {
   await load();
 }
 
-async function ticketDetail(id, onChange) {
+async function ticketDetail(id, onChange, onBack) {
   const { ticket: t, checkins, history } = await api(`/api/tickets/${id}`);
   const m = openModal(`${modalHead(`Ticket N° ${fmtSerial(t.serial)} · ${h(t.code)}`)}
+    ${onBack ? '<button type="button" class="btn btn-ghost btn-sm back-btn" id="tk-back">‹ Retour au lot</button>' : ''}
     <img class="ticket-img print-area" id="tk-img" alt="Ticket">
     <div class="ticket-actions" id="acts"></div>
     <div class="grid grid-2 mt">
@@ -568,8 +650,9 @@ async function ticketDetail(id, onChange) {
     </div>
     ${state.rights.revoke ? `<div class="ticket-actions" id="danger"></div>` : ''}`);
   hydrateFingerprints(m, [t.fingerprint], true);
+  if (onBack) m.querySelector('#tk-back').onclick = onBack;
   const eb = m.querySelector('#edit-t');
-  if (eb) eb.onclick = () => editTicketModal(t, () => { onChange && onChange(); ticketDetail(id, onChange); });
+  if (eb) eb.onclick = () => editTicketModal(t, () => { onChange && onChange(); ticketDetail(id, onChange, onBack); });
   const img = m.querySelector('#tk-img');
   showTicket(img, t);
   ticketActions(m.querySelector('#acts'), t, img);
@@ -578,16 +661,19 @@ async function ticketDetail(id, onChange) {
     if (t.status === 'valid') {
       danger.innerHTML = '<button class="btn btn-danger btn-sm" id="rv">Annuler ce ticket</button><span class="hint muted">Ex. remboursement, ticket perdu ou fuité : il sera refusé au scan.</span>';
       danger.querySelector('#rv').onclick = async () => {
-        const reason = prompt('Motif de l’annulation (obligatoire) :');
+        const reason = await askDialog({
+          title: `Annuler le ticket N° ${fmtSerial(t.serial)} ?`, message: 'Il sera refusé au scan. Vous pourrez le rétablir plus tard.',
+          input: { label: 'Motif de l’annulation', required: true, placeholder: 'Ex. remboursement, ticket perdu' },
+          okLabel: 'Annuler le ticket', danger: true });
         if (!reason) return;
-        try { await api(`/api/tickets/${t.id}/revoke`, { method: 'POST', body: { reason } }); toast('Ticket annulé'); closeModal(); onChange && onChange(); }
+        try { await api(`/api/tickets/${t.id}/revoke`, { method: 'POST', body: { reason } }); toast('Ticket annulé'); closeModal(); onChange && onChange(); onBack && onBack(); }
         catch (ex) { toast(ex.message, true); }
       };
     } else {
       danger.innerHTML = '<button class="btn btn-ghost btn-sm" id="rs">Rétablir ce ticket</button>';
       danger.querySelector('#rs').onclick = async () => {
-        if (!confirm('Rétablir ce ticket ? Il redeviendra valide à l’entrée.')) return;
-        try { await api(`/api/tickets/${t.id}/restore`, { method: 'POST' }); toast('Ticket rétabli'); closeModal(); onChange && onChange(); }
+        if (!(await confirmDialog(`Rétablir le ticket N° ${fmtSerial(t.serial)} ?`, 'Il redeviendra valide à l’entrée.', { okLabel: 'Rétablir' }))) return;
+        try { await api(`/api/tickets/${t.id}/restore`, { method: 'POST' }); toast('Ticket rétabli'); closeModal(); onChange && onChange(); onBack && onBack(); }
         catch (ex) { toast(ex.message, true); }
       };
     }
@@ -616,8 +702,9 @@ async function pageTeam() {
         <dt>Vendeur</dt><dd>Crée des tickets, les envoie, consulte la liste et le tableau de bord.</dd>
         <dt>Admin</dt><dd>Tout, plus : annulation de tickets, équipe, journal, export, paramètres.</dd></dl></div>
     </div>
-    <div class="card mt"><div class="table-wrap"><table class="table"><thead><tr><th>Membre</th><th>Rôle</th><th>Activité</th><th>Dernière connexion</th><th></th></tr></thead><tbody>
-      ${users.map((u) => `<tr data-id="${u.id}">
+    <div class="card mt"><div class="table-wrap" id="ul"></div></div>`;
+  const userRows = (rows) => `<table class="table"><thead><tr><th>Membre</th><th>Rôle</th><th>Activité</th><th>Dernière connexion</th><th></th></tr></thead><tbody>
+      ${rows.map((u) => `<tr data-id="${u.id}">
         <td><div class="member">${avatarHtml(u)}<div><b>${h(u.display_name)}</b><br><span class="muted">@${h(u.username)}${u.phone ? ` · ${h(u.phone)}` : ''}</span> ${u.active ? '' : '<span class="pill pill-bad">Désactivé</span>'}</div></div></td>
         <td class="nowrap">${h(ROLE_LABEL[u.role])}</td>
         <td class="nowrap">${u.sold} vendu(s)<br><span class="muted">${u.admitted} entrée(s) validée(s)</span></td>
@@ -626,7 +713,7 @@ async function pageTeam() {
           ${u.id === state.me.id ? '<span class="muted">Vous</span>' : `
           <button class="btn btn-ghost btn-sm" data-reset>Nouveau mdp</button>
           <button class="btn ${u.active ? 'btn-danger' : 'btn-ghost'} btn-sm" data-toggle="${u.active ? 0 : 1}">${u.active ? 'Désactiver' : 'Réactiver'}</button>`}</td>
-      </tr>`).join('')}</tbody></table></div></div>`;
+      </tr>`).join('')}</tbody></table>`;
   const showSecret = (r) => openModal(`${modalHead('Identifiants à transmettre')}
     <p>Donnez ces identifiants en main propre (ou par message privé). Le mot de passe ne sera plus affiché.</p>
     <div class="secret">${h(r.username)}<br>${h(r.password)}</div>
@@ -641,20 +728,21 @@ async function pageTeam() {
       await pageTeam(); showSecret(r);
     } catch (ex) { const el = view.querySelector('#uf-err'); el.textContent = ex.message; el.classList.remove('hidden'); }
   };
-  view.querySelectorAll('tr[data-id]').forEach((tr) => {
+  paginate(view.querySelector('#ul'), users, userRows, () => view.querySelectorAll('#ul tr[data-id]').forEach((tr) => {
     const id = tr.dataset.id;
     tr.querySelector('[data-edit]').onclick = () => editMemberModal(users.find((u) => String(u.id) === id));
     const rb = tr.querySelector('[data-reset]');
     if (rb) rb.onclick = async () => {
-      if (!confirm('Générer un nouveau mot de passe ? L’ancien ne fonctionnera plus.')) return;
+      if (!(await confirmDialog('Générer un nouveau mot de passe ?', 'L’ancien mot de passe ne fonctionnera plus.', { okLabel: 'Générer' }))) return;
       try { showSecret(await api(`/api/users/${id}/reset-password`, { method: 'POST' })); } catch (ex) { toast(ex.message, true); }
     };
     const tb = tr.querySelector('[data-toggle]');
     if (tb) tb.onclick = async () => {
+      if (tb.dataset.toggle === '0' && !(await confirmDialog('Désactiver ce compte ?', 'Le membre ne pourra plus se connecter (vous pourrez le réactiver).', { okLabel: 'Désactiver', danger: true }))) return;
       try { await api(`/api/users/${id}`, { method: 'PATCH', body: { active: tb.dataset.toggle === '1' } }); pageTeam(); }
       catch (ex) { toast(ex.message, true); }
     };
-  });
+  }));
 }
 
 function editMemberModal(u) {
@@ -696,11 +784,12 @@ async function pageAudit() {
   const sel = view.querySelector('#lvl');
   const load = async () => {
     const { entries } = await api('/api/audit' + (sel.value ? `?level=${sel.value}` : ''));
-    view.querySelector('#tbl').innerHTML = entries.length ? `<table class="table"><thead><tr><th>Quand</th><th>Qui</th><th>Action</th><th>Ticket</th><th>Détails</th><th>IP</th></tr></thead><tbody>
-      ${entries.map((a) => `<tr><td class="nowrap mono">${fmtDate(a.at)}</td><td>${h(a.who || '—')}</td>
+    const tbl = view.querySelector('#tbl');
+    if (!entries.length) { tbl.innerHTML = '<div class="empty">Rien à afficher.</div>'; return; }
+    paginate(tbl, entries, (rows) => `<table class="table"><thead><tr><th>Quand</th><th>Qui</th><th>Action</th><th>Ticket</th><th>Détails</th><th>IP</th></tr></thead><tbody>
+      ${rows.map((a) => `<tr><td class="nowrap mono">${fmtDate(a.at)}</td><td>${h(a.who || '—')}</td>
         <td class="lvl-${a.level}">${h(ACTIONS[a.action] || a.action)}</td><td class="code">${h(a.code || '')}</td>
-        <td class="muted">${h(formatDetails(a.details))}</td><td class="muted mono">${h(a.ip || '')}</td></tr>`).join('')}</tbody></table>`
-      : '<div class="empty">Rien à afficher.</div>';
+        <td class="muted">${h(formatDetails(a.details))}</td><td class="muted mono">${h(a.ip || '')}</td></tr>`).join('')}</tbody></table>`);
   };
   sel.onchange = load;
   await load();
@@ -909,8 +998,8 @@ async function pagePaper() {
     <div class="card mt"><h2>Lots</h2><div class="table-wrap" id="bl"></div></div>`;
 
   const list = view.querySelector('#bl');
-  list.innerHTML = batches.length ? `<table class="table"><thead><tr><th>Lot</th><th>Type</th><th>Tickets</th><th>Remis à</th><th>Créé</th><th>Utilisés</th><th></th></tr></thead><tbody>
-    ${batches.map((b) => `<tr data-id="${b.id}">
+  const lotRows = (rows) => `<table class="table"><thead><tr><th>Lot</th><th>Type</th><th>Tickets</th><th>Remis à</th><th>Créé</th><th>Utilisés</th><th></th></tr></thead><tbody>
+    ${rows.map((b) => `<tr data-id="${b.id}">
       <td class="mono nowrap"><b>Lot ${b.id}</b><br><span class="muted">N° ${fmtSerial(b.first_serial)}–${fmtSerial(b.last_serial)}</span></td>
       <td>${typePill(b)}</td>
       <td>${b.quantity}${b.revoked ? `<br><span class="pill pill-bad">${b.revoked} annulé(s)</span>` : ''}</td>
@@ -918,10 +1007,25 @@ async function pagePaper() {
       <td class="nowrap">${fmtDate(b.created_at)}<br><span class="muted">${h(b.created_by_name)}${b.print_count ? ` · imprimé ${b.print_count}×` : ' · pas encore imprimé'}</span></td>
       <td>${b.used} / ${b.quantity}</td>
       <td><div class="row-actions"><button class="btn btn-sm" data-print>${ICONS.print} Imprimer</button>
+        <button class="btn btn-ghost btn-sm" data-see>${ICONS.eye} Voir les tickets</button>
         <button class="btn btn-ghost btn-sm" data-edit title="Modifier « Remis à »" aria-label="Modifier « Remis à »">${ICONS.edit}</button>
-        <a class="btn btn-ghost btn-sm" href="#/tickets" data-see>Voir</a>
         ${b.quantity - b.used - b.revoked > 0 ? '<button class="btn btn-danger btn-sm" data-revoke title="Annuler tous les tickets du lot pas encore passés à l’entrée">Annuler les invendus</button>' : ''}</div></td>
-    </tr>`).join('')}</tbody></table>` : '<div class="empty"><img src="/img/mascotte/09_reflechit.svg" alt="">Aucun lot pour l’instant.</div>';
+    </tr>`).join('')}</tbody></table>`;
+  const bindLots = () => list.querySelectorAll('tr[data-id]').forEach((tr) => {
+    const b = batches.find((x) => String(x.id) === tr.dataset.id);
+    tr.querySelector('[data-print]').onclick = () => reprintBatch(b);
+    tr.querySelector('[data-see]').onclick = () => batchDetail(b.id);
+    tr.querySelector('[data-edit]').onclick = async () => {
+      const to = await askDialog({ title: `Lot ${b.id} · remis à`, message: 'Commerçant ou point de vente qui a reçu ce lot (laisser vide pour effacer).',
+        input: { label: 'Remis à', value: b.consignee || '', maxlength: 60, placeholder: 'Ex. Boutique Chez Maman, Fidjrossè' }, okLabel: 'Enregistrer' });
+      if (to === null) return;
+      try { await api(`/api/batches/${b.id}`, { method: 'PATCH', body: { consignee: to } }); toast('Lot modifié'); pagePaper(); } catch (ex) { toast(ex.message, true); }
+    };
+    const rv = tr.querySelector('[data-revoke]');
+    if (rv) rv.onclick = () => revokeUnusedDialog(b, pagePaper);
+  });
+  if (batches.length) paginate(list, batches, lotRows, bindLots);
+  else list.innerHTML = '<div class="empty"><img src="/img/mascotte/09_reflechit.svg" alt="">Aucun lot pour l’instant.</div>';
 
   view.querySelector('#bf').onsubmit = async (e) => {
     e.preventDefault();
@@ -937,25 +1041,42 @@ async function pagePaper() {
       printBatch(r.batch, r.tickets);
     } catch (ex) { formError(view.querySelector('#bf-err'), ex.message); btn.disabled = false; }
   };
-  list.querySelectorAll('tr[data-id]').forEach((tr) => {
-    const b = batches.find((x) => String(x.id) === tr.dataset.id);
-    tr.querySelector('[data-print]').onclick = async () => {
-      if (b.print_count && !confirm(`Le lot ${b.id} a déjà été imprimé ${b.print_count} fois. Réimprimer met de nouvelles copies en circulation (les mêmes codes : chacun ne passera qu'une fois). Continuer ?`)) return;
-      try { const r = await api(`/api/batches/${b.id}`); printBatch(r.batch, r.tickets); } catch (ex) { toast(ex.message, true); }
-    };
-    tr.querySelector('[data-edit]').onclick = async () => {
-      const to = prompt(`Lot ${b.id} — remis à (commerçant, point de vente) :`, b.consignee || '');
-      if (to === null) return;
-      try { await api(`/api/batches/${b.id}`, { method: 'PATCH', body: { consignee: to } }); pagePaper(); } catch (ex) { toast(ex.message, true); }
-    };
-    tr.querySelector('[data-see]').onclick = (e) => { e.preventDefault(); sessionStorage.setItem('sesame-kind', 'papier'); location.hash = '#/tickets'; };
-    const rv = tr.querySelector('[data-revoke]');
-    if (rv) rv.onclick = async () => {
-      const reason = prompt(`Annuler tous les tickets du lot ${b.id} qui ne sont pas encore passés à l'entrée ?\nIls seront refusés au scan.\n\nMotif (obligatoire) : ex. invendus rendus, lot perdu`);
-      if (!reason) return;
-      try { const r = await api(`/api/batches/${b.id}/revoke-unused`, { method: 'POST', body: { reason } }); toast(`${r.revoked} ticket(s) annulé(s)`); pagePaper(); }
-      catch (ex) { toast(ex.message, true); }
-    };
+}
+
+/** Réimpression : confirmation dans l'application si le lot a déjà été imprimé. */
+async function reprintBatch(b) {
+  if (b.print_count && !(await confirmDialog(`Réimprimer le lot ${b.id} ?`,
+    `Ce lot a déjà été imprimé ${b.print_count} fois. Réimprimer met de nouvelles copies en circulation (mêmes codes : chacun ne passera qu’une fois à l’entrée).`,
+    { okLabel: 'Réimprimer' }))) return;
+  try { const r = await api(`/api/batches/${b.id}`); printBatch(r.batch, r.tickets); } catch (ex) { toast(ex.message, true); }
+}
+
+async function revokeUnusedDialog(b, onDone) {
+  const reason = await askDialog({
+    title: `Annuler les invendus du lot ${b.id} ?`,
+    message: 'Tous les tickets de ce lot qui ne sont pas encore passés à l’entrée seront refusés au scan.',
+    input: { label: 'Motif', required: true, placeholder: 'Ex. invendus rendus, lot perdu' },
+    okLabel: 'Annuler les invendus', danger: true });
+  if (!reason) return;
+  try { const r = await api(`/api/batches/${b.id}/revoke-unused`, { method: 'POST', body: { reason } }); toast(`${r.revoked} ticket(s) annulé(s)`); onDone && onDone(); }
+  catch (ex) { toast(ex.message, true); }
+}
+
+/** Détail d'un lot : la liste de ses tickets (10 par page), chacun avec « Voir » et « Télécharger ». */
+async function batchDetail(id) {
+  const { batch: b, tickets } = await api(`/api/batches/${id}`);
+  const m = openModal(`${modalHead(`Lot ${b.id} · ${b.quantity} ticket(s) ${b.type === 'couple' ? 'Couple' : 'Solo'}`)}
+    <p class="muted">N° ${fmtSerial(b.first_serial)}–${fmtSerial(b.last_serial)} · remis à <b>${h(b.consignee || '—')}</b> · ${b.used} utilisé(s)${b.revoked ? ` · ${b.revoked} annulé(s)` : ''}</p>
+    <div class="btns mt"><button class="btn btn-sm" id="bd-print">${ICONS.print} Imprimer le lot (ou PDF)</button></div>
+    <div class="table-wrap mt" id="bd-list"></div>`);
+  m.querySelector('#bd-print').onclick = () => reprintBatch(b);
+  const box = m.querySelector('#bd-list');
+  paginate(box, tickets, (rows) => `<table class="table"><thead><tr><th>N°</th><th>Code</th><th>Titulaire</th><th>Statut</th><th>Empreinte</th><th></th></tr></thead><tbody>
+    ${rows.map((t, i) => `<tr data-id="${t.id}"><td class="mono">${fmtSerial(t.serial)}</td><td class="code">${h(t.code)}</td>
+      <td>${h(holderOf(t))}</td><td>${statusPill(t)}</td><td><span data-fp="${i}"></span></td><td>${ticketRowButtons(t)}</td></tr>`).join('')}</tbody></table>`,
+  (rows) => {
+    hydrateFingerprints(box, rows.map((t) => t.fingerprint));
+    bindTicketRowButtons(box, rows, (tid) => ticketDetail(tid, null, () => batchDetail(id)));
   });
 }
 

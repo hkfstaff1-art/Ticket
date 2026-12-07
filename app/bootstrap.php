@@ -30,7 +30,7 @@ function env(string $key, ?string $default = null): ?string
     return $v === false || $v === '' ? $default : $v;
 }
 
-define('SESAME_VERSION', '1.3.0');
+define('SESAME_VERSION', '1.3.1');
 define('SESAME_RELEASED', '2026-12-07');
 
 define('SESAME_DATA', rtrim(env('DATA_DIR', SESAME_ROOT . '/storage'), '/\\'));
