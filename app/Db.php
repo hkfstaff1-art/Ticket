@@ -38,7 +38,7 @@ final class Db
         return $pdo;
     }
 
-    private const SCHEMA_VERSION = 3;
+    private const SCHEMA_VERSION = 4;
 
     public static function migrate(bool $force = false): void
     {
@@ -114,6 +114,18 @@ CREATE TABLE IF NOT EXISTS audit (
 );
 CREATE INDEX IF NOT EXISTS ix_audit_at ON audit(at);
 CREATE INDEX IF NOT EXISTS ix_audit_level ON audit(level);
+-- v4 : lots de tickets papier non nominatifs (vendus hors application, nom écrit à la main)
+CREATE TABLE IF NOT EXISTS batches (
+  id          INTEGER PRIMARY KEY,
+  type        TEXT NOT NULL CHECK (type IN ('solo','couple')),
+  quantity    INTEGER NOT NULL,
+  price       INTEGER NOT NULL,
+  consignee   TEXT,
+  created_by  INTEGER NOT NULL REFERENCES users(id),
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  printed_at  TEXT,
+  print_count INTEGER NOT NULL DEFAULT 0
+);
 -- v3 : photos de profil (petites images JPEG/PNG/WebP, 300 Ko max)
 CREATE TABLE IF NOT EXISTS avatars (
   user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -132,6 +144,15 @@ SQL);
         if (!in_array('phone', $cols, true)) {
             self::pdo()->exec('ALTER TABLE users ADD COLUMN phone TEXT');
         }
+        // v4 : nature du ticket (nominatif / papier) et lot
+        $cols = array_column(self::all('PRAGMA table_info(tickets)'), 'name');
+        if (!in_array('kind', $cols, true)) {
+            self::pdo()->exec("ALTER TABLE tickets ADD COLUMN kind TEXT NOT NULL DEFAULT 'nominatif'");
+        }
+        if (!in_array('batch_id', $cols, true)) {
+            self::pdo()->exec('ALTER TABLE tickets ADD COLUMN batch_id INTEGER REFERENCES batches(id)');
+        }
+        self::pdo()->exec('CREATE INDEX IF NOT EXISTS ix_tickets_batch ON tickets(batch_id)');
         self::pdo()->exec('PRAGMA user_version = ' . self::SCHEMA_VERSION);
     }
 

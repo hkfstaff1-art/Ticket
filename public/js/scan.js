@@ -198,11 +198,14 @@ function showResult(r, body) {
   const cls = r.result === 'done' ? 'valid' : r.result;
   let details = '';
   if (t) {
-    const holder = t.partner_name ? `${t.holder_name} & ${t.partner_name}` : t.holder_name;
+    const named = t.partner_name ? `${t.holder_name} & ${t.partner_name}` : t.holder_name;
+    // Ticket papier : le nom est écrit à la main sur le ticket, pas dans le registre
+    const holder = t.kind === 'papier' ? (named || 'Ticket papier · nom écrit à la main') : named;
     const first = r.checkins?.[0];
     details = `<div class="result-card">
       <div class="result-name">${h(holder)}</div>
       <div class="result-line"><span>Ticket</span><b>N° ${fmtSerial(t.serial)} · ${h(t.code)}</b></div>
+      ${t.kind === 'papier' ? `<div class="result-line"><span>Origine</span><b>Ticket papier${r.batch ? ` · lot ${r.batch.id}${r.batch.consignee ? ' · ' + h(r.batch.consignee) : ''}` : ''}</b></div>` : ''}
       <div class="result-line"><span>Type</span><b>${t.type === 'couple' ? 'COUPLE · 2 pers.' : 'SOLO · 1 pers.'}</b></div>
       <div class="result-line"><span>Entrées</span><b>${t.entries_used} / ${t.max_entries}</b></div>
       ${first ? `<div class="result-line"><span>1re entrée</span><b>${fmtTime(first.at)} · ${h(first.agent)}</b></div>` : ''}

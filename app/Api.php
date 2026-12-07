@@ -12,6 +12,10 @@ final class Api
         'virement' => 'Virement',
         'autre' => 'Autre',
     ];
+    /** Tickets papier : argent encaissé hors application (pas dans la recette). Jamais proposé à la vente. */
+    private const PAPER_PAYMENT = 'hors_app';
+    private const PAPER_PAYMENT_LABEL = 'Ticket papier · vendu hors application';
+    private const PAPER_MAX = 300;
     private const ROLES = ['admin', 'vendeur', 'agent'];
     private const TICKET_SELECT = 'SELECT t.*, u.display_name AS created_by_name, rv.display_name AS revoked_by_name
         FROM tickets t JOIN users u ON u.id = t.created_by LEFT JOIN users rv ON rv.id = t.revoked_by';
@@ -47,6 +51,12 @@ final class Api
             ['PATCH', '#^/api/users/(\d+)$#', 'updateUser'],
             ['POST', '#^/api/users/(\d+)/reset-password$#', 'resetPassword'],
             ['GET', '#^/api/audit$#', 'audit'],
+            ['GET', '#^/api/batches$#', 'listBatches'],
+            ['POST', '#^/api/batches$#', 'createBatch'],
+            ['GET', '#^/api/batches/(\d+)$#', 'showBatch'],
+            ['PATCH', '#^/api/batches/(\d+)$#', 'updateBatch'],
+            ['POST', '#^/api/batches/(\d+)/printed$#', 'batchPrinted'],
+            ['POST', '#^/api/batches/(\d+)/revoke-unused$#', 'revokeUnused'],
             ['GET', '#^/api/health$#', 'health'],
         ];
         foreach ($routes as [$m, $re, $fn]) {
@@ -298,18 +308,24 @@ final class Api
             'created_at' => $t['created_at'], 'first_checkin_at' => $t['first_checkin_at'], 'last_checkin_at' => $t['last_checkin_at'],
             'replay_attempts' => (int) $t['replay_attempts'], 'revoked_at' => $t['revoked_at'], 'revoke_reason' => $t['revoke_reason'],
             'fingerprint' => Security::fingerprintColors($t['code']),
+            'kind' => $t['kind'] ?? 'nominatif', 'batch_id' => isset($t['batch_id']) ? (int) $t['batch_id'] : null,
         ];
         if (!$full) {
             return $out;
         }
         return $out + [
             'holder_phone' => $t['holder_phone'], 'payment_method' => $t['payment_method'],
-            'payment_method_label' => self::PAYMENT_METHODS[$t['payment_method']] ?? $t['payment_method'],
+            'payment_method_label' => self::paymentLabel($t['payment_method']),
             'payment_ref' => $t['payment_ref'], 'note' => $t['note'],
             'created_by_name' => $t['created_by_name'] ?? null, 'revoked_by_name' => $t['revoked_by_name'] ?? null,
             // Données nécessaires au dessin du ticket (fait dans le navigateur)
             'qr_payload' => Security::qrPayload($t), 'fp' => Security::fingerprintHex($t['code']),
         ];
+    }
+
+    private static function paymentLabel(string $m): string
+    {
+        return $m === self::PAPER_PAYMENT ? self::PAPER_PAYMENT_LABEL : (self::PAYMENT_METHODS[$m] ?? $m);
     }
 
     private static function ticket(int $id): array
@@ -355,22 +371,10 @@ final class Api
             }
         }
         try {
-            $id = Db::tx(function () use ($type, $price, $holder, $partner, $phone, $method, $ref, $note, $max) {
-                $serial = (int) Db::value('SELECT COALESCE(MAX(serial), 0) + 1 FROM tickets');
-                for ($i = 0; $i < 5; $i++) {
-                    $code = Security::randomCode();
-                    if (Db::value('SELECT 1 FROM tickets WHERE code = ?', [$code])) {
-                        continue;
-                    }
-                    Db::run('INSERT INTO tickets(code, serial, type, price, holder_name, partner_name, holder_phone, payment_method,
-                        payment_ref, note, max_entries, signature, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
-                        $code, $serial, $type, $price, $holder, $partner, $phone, $method, $ref, $note, $max,
-                        Security::signTicket($code, $serial, $type), Auth::$user['id'],
-                    ]);
-                    return (int) Db::pdo()->lastInsertId();
-                }
-                throw new RuntimeException('Impossible de générer un code unique');
-            });
+            $id = Db::tx(fn () => self::insertTicket([
+                'type' => $type, 'price' => $price, 'holder_name' => $holder, 'partner_name' => $partner, 'holder_phone' => $phone,
+                'payment_method' => $method, 'payment_ref' => $ref, 'note' => $note, 'max_entries' => $max,
+            ]));
         } catch (PDOException $e) {
             if (str_contains($e->getMessage(), 'UNIQUE') && str_contains($e->getMessage(), 'payment')) {
                 throw new HttpError(409, 'Cette référence de paiement a déjà servi. Un paiement = un ticket.');
@@ -381,6 +385,142 @@ final class Api
         Auth::audit('ticket.cree', 'info', $id, ['code' => $t['code'], 'type' => $type, 'price' => $price, 'holder_name' => $holder]);
         http_response_code(201);
         return ['ticket' => self::publicTicket($t)];
+    }
+
+    /**
+     * Insère un ticket signé (à appeler dans une transaction) : numéro suivant, code aléatoire unique, signature Ed25519.
+     * @param array<string,mixed> $f
+     */
+    private static function insertTicket(array $f): int
+    {
+        $serial = (int) Db::value('SELECT COALESCE(MAX(serial), 0) + 1 FROM tickets');
+        for ($i = 0; $i < 5; $i++) {
+            $code = Security::randomCode();
+            if (Db::value('SELECT 1 FROM tickets WHERE code = ?', [$code])) {
+                continue;
+            }
+            Db::run('INSERT INTO tickets(code, serial, type, price, holder_name, partner_name, holder_phone, payment_method,
+                payment_ref, note, max_entries, signature, created_by, kind, batch_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+                $code, $serial, $f['type'], $f['price'], $f['holder_name'], $f['partner_name'], $f['holder_phone'], $f['payment_method'],
+                $f['payment_ref'], $f['note'], $f['max_entries'], Security::signTicket($code, $serial, $f['type']), Auth::$user['id'],
+                $f['kind'] ?? 'nominatif', $f['batch_id'] ?? null,
+            ]);
+            return (int) Db::pdo()->lastInsertId();
+        }
+        throw new RuntimeException('Impossible de générer un code unique');
+    }
+
+    // ============================================================ Tickets papier (lots)
+    private const BATCH_SELECT = "SELECT b.*, u.display_name AS created_by_name,
+        (SELECT COUNT(*) FROM tickets t WHERE t.batch_id = b.id AND t.status = 'valid' AND t.entries_used > 0) AS used,
+        (SELECT COUNT(*) FROM tickets t WHERE t.batch_id = b.id AND t.status = 'revoked') AS revoked,
+        (SELECT MIN(serial) FROM tickets t WHERE t.batch_id = b.id) AS first_serial,
+        (SELECT MAX(serial) FROM tickets t WHERE t.batch_id = b.id) AS last_serial
+        FROM batches b JOIN users u ON u.id = b.created_by";
+
+    /** @param array<string,mixed> $b */
+    private static function publicBatch(array $b): array
+    {
+        foreach (['id', 'quantity', 'price', 'print_count', 'used', 'revoked', 'first_serial', 'last_serial'] as $k) {
+            $b[$k] = (int) $b[$k];
+        }
+        unset($b['created_by']);
+        return $b;
+    }
+
+    private static function batch(int $id): array
+    {
+        return Db::one(self::BATCH_SELECT . ' WHERE b.id = ?', [$id]) ?? throw new HttpError(404, 'Lot introuvable');
+    }
+
+    private static function listBatches(): array
+    {
+        Auth::require('paper');
+        return ['batches' => array_map(fn ($b) => self::publicBatch($b), Db::all(self::BATCH_SELECT . ' ORDER BY b.id DESC'))];
+    }
+
+    /**
+     * Génère un lot de tickets papier : chacun a son propre code et sa propre signature (une photocopie ne passe qu'une fois),
+     * sans nom (« HKF Staff – » + ligne à remplir à la main) et sans encaissement dans l'application.
+     */
+    private static function createBatch(): array
+    {
+        Auth::require('paper');
+        $s = Db::settings();
+        if (($s['sales_open'] ?? '1') !== '1') {
+            throw new HttpError(409, 'Les ventes sont fermées (Paramètres).');
+        }
+        $type = Http::input('type');
+        if (!in_array($type, ['solo', 'couple'], true)) {
+            throw new HttpError(400, 'Type de ticket invalide');
+        }
+        $qty = Http::input('quantity');
+        if (!is_int($qty) && !(is_string($qty) && ctype_digit($qty))) {
+            throw new HttpError(400, "Nombre d'exemplaires invalide");
+        }
+        $qty = (int) $qty;
+        if ($qty < 1 || $qty > self::PAPER_MAX) {
+            throw new HttpError(400, "Nombre d'exemplaires : de 1 à " . self::PAPER_MAX . ' par lot');
+        }
+        $consignee = Http::str(Http::input('consignee'), 60, false, 'Remis à') ?: null;
+        $price = (int) ($type === 'couple' ? $s['price_couple'] : $s['price_solo']);
+        $max = $type === 'couple' ? 2 : 1;
+        $id = Db::tx(function () use ($type, $qty, $price, $max, $consignee) {
+            Db::run('INSERT INTO batches(type, quantity, price, consignee, created_by) VALUES (?, ?, ?, ?, ?)', [$type, $qty, $price, $consignee, Auth::$user['id']]);
+            $batchId = (int) Db::pdo()->lastInsertId();
+            for ($i = 0; $i < $qty; $i++) {
+                self::insertTicket([
+                    'type' => $type, 'price' => $price, 'holder_name' => '', 'partner_name' => null, 'holder_phone' => null,
+                    'payment_method' => self::PAPER_PAYMENT, 'payment_ref' => null, 'note' => null, 'max_entries' => $max,
+                    'kind' => 'papier', 'batch_id' => $batchId,
+                ]);
+            }
+            return $batchId;
+        });
+        Auth::audit('lot.cree', 'warn', null, ['lot' => $id, 'type' => $type, 'exemplaires' => $qty, 'remis_a' => $consignee]);
+        http_response_code(201);
+        return self::showBatch($id);
+    }
+
+    private static function showBatch(int $id): array
+    {
+        Auth::require('paper');
+        $b = self::batch($id);
+        $rows = Db::all(self::TICKET_SELECT . ' WHERE t.batch_id = ? ORDER BY t.serial', [$id]);
+        return ['batch' => self::publicBatch($b), 'tickets' => array_map(fn ($t) => self::publicTicket($t), $rows)];
+    }
+
+    private static function updateBatch(int $id): array
+    {
+        Auth::require('paper');
+        $b = self::batch($id);
+        $consignee = Http::str(Http::input('consignee'), 60, false, 'Remis à') ?: null;
+        Db::run('UPDATE batches SET consignee = ? WHERE id = ?', [$consignee, $id]);
+        Auth::audit('lot.modifie', 'info', null, ['lot' => $id] + self::diff($b, ['consignee' => $consignee]));
+        return ['batch' => self::publicBatch(self::batch($id))];
+    }
+
+    /** Chaque impression est tracée (réimprimer un lot = autant de copies en circulation). */
+    private static function batchPrinted(int $id): array
+    {
+        Auth::require('paper');
+        self::batch($id);
+        Db::run("UPDATE batches SET print_count = print_count + 1, printed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", [$id]);
+        $n = (int) Db::value('SELECT print_count FROM batches WHERE id = ?', [$id]);
+        Auth::audit('lot.imprime', $n > 1 ? 'warn' : 'info', null, ['lot' => $id, 'impression' => $n]);
+        return ['ok' => true, 'print_count' => $n];
+    }
+
+    /** Invendus rendus, lot perdu ou volé : tous les tickets du lot pas encore utilisés sont annulés d'un coup. */
+    private static function revokeUnused(int $id): array
+    {
+        Auth::require('paper');
+        self::batch($id);
+        $reason = Http::str(Http::input('reason'), 200, true, "Motif d'annulation");
+        $n = Db::run("UPDATE tickets SET status = 'revoked', revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), revoked_by = ?, revoke_reason = ?
+            WHERE batch_id = ? AND status = 'valid' AND entries_used = 0", [Auth::$user['id'], $reason, $id]);
+        Auth::audit('lot.invendus_annules', 'warn', null, ['lot' => $id, 'tickets' => $n, 'reason' => $reason]);
+        return ['revoked' => $n, 'batch' => self::publicBatch(self::batch($id))];
     }
 
     private static function listTickets(): array
@@ -394,6 +534,16 @@ final class Api
             $where[] = "(t.code $l OR t.holder_name $l OR t.partner_name $l OR t.holder_phone $l OR t.payment_ref $l OR t.serial = ?)";
             $like = '%' . preg_replace('/[%_!]/', '!$0', $q) . '%';
             array_push($params, $like, $like, $like, $like, $like, ctype_digit($q) ? (int) $q : -1);
+        }
+        $kind = Http::query('kind');
+        if (in_array($kind, ['nominatif', 'papier'], true)) {
+            $where[] = 't.kind = ?';
+            $params[] = $kind;
+        }
+        $batch = Http::query('batch');
+        if (is_string($batch) && ctype_digit($batch)) {
+            $where[] = 't.batch_id = ?';
+            $params[] = (int) $batch;
         }
         $type = Http::query('type');
         if (in_array($type, ['solo', 'couple'], true)) {
@@ -434,14 +584,19 @@ final class Api
         $t = self::ticket($id);
         $body = Http::body();
         $new = [
-            'holder_name' => array_key_exists('holder_name', $body) ? Http::str($body['holder_name'], 50, true, 'Nom du titulaire') : $t['holder_name'],
+            // Ticket papier : le nom peut rester vide (il est écrit à la main sur le ticket)
+            'holder_name' => array_key_exists('holder_name', $body)
+                ? Http::str($body['holder_name'], 50, $t['kind'] !== 'papier', 'Nom du titulaire') : $t['holder_name'],
             'partner_name' => $t['type'] === 'couple' && array_key_exists('partner_name', $body)
                 ? (Http::str($body['partner_name'], 50, false, 'Nom du/de la partenaire') ?: null) : $t['partner_name'],
             'holder_phone' => array_key_exists('holder_phone', $body) ? self::phone($body['holder_phone']) : $t['holder_phone'],
             'payment_method' => $t['payment_method'],
             'payment_ref' => $t['payment_ref'],
         ];
-        if (Auth::can('revoke')) {
+        if ($t['kind'] === 'papier' && (array_key_exists('payment_method', $body) || array_key_exists('payment_ref', $body))) {
+            throw new HttpError(400, 'Un ticket papier est payé hors application : pas de moyen de paiement à saisir');
+        }
+        if (Auth::can('revoke') && $t['kind'] !== 'papier') {
             if (array_key_exists('payment_method', $body)) {
                 if (!isset(self::PAYMENT_METHODS[$body['payment_method']])) {
                     throw new HttpError(400, 'Moyen de paiement invalide');
@@ -520,11 +675,12 @@ final class Api
             }
             return '"' . str_replace('"', '""', $s) . '"';
         };
-        $lines = [implode(';', array_map($cell, ['N°', 'Code', 'Type', 'Prix', 'Titulaire', 'Partenaire', 'Téléphone', 'Paiement', 'Référence',
+        $lines = [implode(';', array_map($cell, ['N°', 'Code', 'Nature', 'Lot', 'Type', 'Prix', 'Titulaire', 'Partenaire', 'Téléphone', 'Paiement', 'Référence',
             'Vendu par', 'Créé le', 'Statut', 'Entrées', 'Max', 'Première entrée', 'Tentatives de réutilisation', 'Note']))];
         foreach ($rows as $t) {
-            $lines[] = implode(';', array_map($cell, [$t['serial'], $t['code'], $t['type'], $t['price'], $t['holder_name'], $t['partner_name'],
-                $t['holder_phone'], self::PAYMENT_METHODS[$t['payment_method']] ?? '', $t['payment_ref'], $t['created_by_name'], $t['created_at'],
+            $lines[] = implode(';', array_map($cell, [$t['serial'], $t['code'], $t['kind'] === 'papier' ? 'papier' : 'nominatif', $t['batch_id'],
+                $t['type'], $t['price'], $t['holder_name'], $t['partner_name'],
+                $t['holder_phone'], self::paymentLabel($t['payment_method']), $t['payment_ref'], $t['created_by_name'], $t['created_at'],
                 $t['status'] === 'revoked' ? 'ANNULÉ' : 'valide', $t['entries_used'], $t['max_entries'], $t['first_checkin_at'],
                 $t['replay_attempts'], $t['note']]));
         }
@@ -576,6 +732,9 @@ final class Api
         }
         $id = (int) $t['id'];
         $base = ['ticket' => self::publicTicket($t, false), 'checkins' => self::checkinsOf($id), 'method' => $method];
+        if ($t['batch_id']) {
+            $base['batch'] = ['id' => (int) $t['batch_id'], 'consignee' => Db::value('SELECT consignee FROM batches WHERE id = ?', [$t['batch_id']]) ?: null];
+        }
         if ($t['status'] === 'revoked') {
             Auth::audit('scan.ticket_annule', 'warn', $id, ['method' => $method]);
             return $base + ['result' => 'revoked', 'title' => 'TICKET ANNULÉ', 'message' => 'Annulé : ' . ($t['revoke_reason'] ?: 'sans motif')];
@@ -592,7 +751,8 @@ final class Api
         return $base + [
             'result' => 'valid', 'remaining' => $remaining,
             'title' => $used > 0 ? 'ENTRÉE RESTANTE' : 'TICKET VALIDE',
-            'message' => $used > 0 ? "Déjà $used entrée(s). Reste $remaining." : "Vérifiez le nom et l'empreinte, puis faites entrer.",
+            'message' => $used > 0 ? "Déjà $used entrée(s). Reste $remaining."
+                : ($t['kind'] === 'papier' ? "Ticket papier : vérifiez l'empreinte de couleurs, puis faites entrer." : "Vérifiez le nom et l'empreinte, puis faites entrer."),
         ];
     }
 
@@ -641,18 +801,26 @@ final class Api
         Auth::require('list');
         $ints = fn (array $r) => array_map(fn ($v) => is_numeric($v) ? (int) $v : $v, $r);
         return [
-            'totals' => $ints(Db::one("SELECT COUNT(*) AS tickets,
-                COALESCE(SUM(CASE WHEN type='solo' THEN 1 END),0) AS solo,
-                COALESCE(SUM(CASE WHEN type='couple' THEN 1 END),0) AS couple,
-                COALESCE(SUM(max_entries),0) AS persons, COALESCE(SUM(price),0) AS revenue,
+            // Recette, ventes : tickets vendus DANS l'application uniquement. Entrées et personnes : tous les tickets.
+            'totals' => $ints(Db::one("SELECT
+                COALESCE(SUM(CASE WHEN kind<>'papier' THEN 1 END),0) AS tickets,
+                COALESCE(SUM(CASE WHEN kind<>'papier' AND type='solo' THEN 1 END),0) AS solo,
+                COALESCE(SUM(CASE WHEN kind<>'papier' AND type='couple' THEN 1 END),0) AS couple,
+                COALESCE(SUM(max_entries),0) AS persons,
+                COALESCE(SUM(CASE WHEN kind<>'papier' THEN price END),0) AS revenue,
                 COALESCE(SUM(entries_used),0) AS inside,
                 COALESCE(SUM(CASE WHEN replay_attempts > 0 THEN 1 END),0) AS replayed
                 FROM tickets WHERE status = 'valid'")),
-            'revoked' => $ints(Db::one("SELECT COUNT(*) AS n, COALESCE(SUM(price),0) AS amount FROM tickets WHERE status='revoked'")),
-            'by_payment' => array_map(fn ($r) => $ints($r) + ['label' => self::PAYMENT_METHODS[$r['payment_method']] ?? $r['payment_method']],
-                Db::all("SELECT payment_method, COUNT(*) AS n, SUM(price) AS amount FROM tickets WHERE status='valid' GROUP BY payment_method ORDER BY amount DESC")),
+            'paper' => $ints(Db::one("SELECT COUNT(*) AS printed,
+                COALESCE(SUM(CASE WHEN entries_used > 0 THEN 1 END),0) AS used,
+                COALESCE(SUM(entries_used),0) AS inside,
+                COALESCE(SUM(CASE WHEN entries_used > 0 THEN price END),0) AS used_value
+                FROM tickets WHERE kind = 'papier' AND status = 'valid'")),
+            'revoked' => $ints(Db::one("SELECT COUNT(*) AS n, COALESCE(SUM(price),0) AS amount FROM tickets WHERE status='revoked' AND kind<>'papier'")),
+            'by_payment' => array_map(fn ($r) => $ints($r) + ['label' => self::paymentLabel($r['payment_method'])],
+                Db::all("SELECT payment_method, COUNT(*) AS n, SUM(price) AS amount FROM tickets WHERE status='valid' AND kind<>'papier' GROUP BY payment_method ORDER BY amount DESC")),
             'by_seller' => array_map($ints, Db::all("SELECT u.display_name AS seller, COUNT(*) AS n, SUM(t.price) AS amount FROM tickets t
-                JOIN users u ON u.id = t.created_by WHERE t.status='valid' GROUP BY u.id ORDER BY amount DESC")),
+                JOIN users u ON u.id = t.created_by WHERE t.status='valid' AND t.kind<>'papier' GROUP BY u.id ORDER BY amount DESC")),
             'alerts' => Auth::can('audit') ? Db::all("SELECT a.at, a.action, a.level, a.details, a.ticket_id, t.code, u.display_name AS who
                 FROM audit a LEFT JOIN tickets t ON t.id = a.ticket_id LEFT JOIN users u ON u.id = a.user_id
                 WHERE a.level = 'alert' ORDER BY a.id DESC LIMIT 15") : [],

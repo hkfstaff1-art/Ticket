@@ -98,6 +98,22 @@ function splitTitle(name) {
 }
 
 /**
+ * Zone « Titulaire » d'un ticket papier : fond clair (un stylo doit écrire dessus), « HKF Staff – » imprimé,
+ * puis une ligne pour le nom écrit à la main au moment de la vente. Si un nom a été saisi ensuite, il est imprimé.
+ */
+function paperHolder(s, holder) {
+  const org = String(s.organizer || 'HKF Staff');
+  const orgW = Math.round(org.length * 34 * 0.6) + 40;
+  const lineX = 262 + orgW;
+  return `<rect x="84" y="646" width="910" height="88" rx="16" fill="#FFF8EC"/>
+    <text x="112" y="700" font-family="DM Sans" font-weight="700" font-size="20" letter-spacing="3" fill="#5C6B7A">TITULAIRE</text>
+    <text x="262" y="702" font-family="DM Sans" font-weight="900" font-size="34" fill="#002946">${esc(org)} –</text>
+    ${holder
+      ? `<text x="${lineX}" y="702" font-family="DM Sans" font-weight="700" font-size="32" fill="#002946">${esc(truncate(holder, 34))}</text>`
+      : `<line x1="${lineX}" y1="712" x2="968" y2="712" stroke="#5C6B7A" stroke-width="2.5" stroke-dasharray="3 7" stroke-linecap="round"/>`}`;
+}
+
+/**
  * @param {object} t ticket : code, serial, type, price, holder_name, partner_name, status, qr_payload, fp (hex)
  * @param {object} s paramètres de l'événement
  * @param {{specimen?: boolean, mascot?: string}} opts
@@ -112,7 +128,9 @@ export function buildTicketSvg(t, s, opts = {}) {
   const [line1, line2] = splitTitle(s.event_name);
   const l1Size = fit(line1, 104, 860, 0.56);
   const l2Size = fit(line2, 138, 860, 0.58);
-  const holder = couple && t.partner_name ? `${t.holder_name} & ${t.partner_name}` : t.holder_name;
+  // Ticket papier (vendu hors application) : pas de nom imprimé, « HKF Staff – » + zone claire pour l'écrire à la main
+  const paper = t.kind === 'papier';
+  const holder = couple && t.partner_name ? `${t.holder_name} & ${t.partner_name}` : t.holder_name || '';
   const holderSize = fit(holder, 34, 1000, 0.55);
   const fpColors = Array.from({ length: 12 }, (_, i) => FP_COLORS[fp[i] % FP_COLORS.length]);
   const micro = Array(40).fill(`HKF·${t.code}·N°${serial}`).join(' · ');
@@ -206,8 +224,8 @@ export function buildTicketSvg(t, s, opts = {}) {
     <text x="${couple ? 290 : 270}" y="612" text-anchor="middle" font-family="DM Sans" font-weight="900" font-size="28" letter-spacing="3" fill="#002946">${typeLabel} · ${persons}</text>
     <text x="${couple ? 520 : 480}" y="618" font-family="DM Sans" font-weight="900" font-size="50" fill="#ffffff">${fmtMoney(t.price)} <tspan font-size="28" font-weight="700" fill="#CFE3F2">${esc(s.currency || 'FCFA')}</tspan></text>
 
-    <text x="90" y="694" font-family="DM Sans" font-weight="500" font-size="22" letter-spacing="3" fill="#9FC3DD">TITULAIRE</text>
-    <text x="240" y="695" font-family="DM Sans" font-weight="900" font-size="${holderSize}" fill="#ffffff">${esc(truncate(holder, 60))}</text>
+    ${paper ? paperHolder(s, holder) : `<text x="90" y="694" font-family="DM Sans" font-weight="500" font-size="22" letter-spacing="3" fill="#9FC3DD">TITULAIRE</text>
+    <text x="240" y="695" font-family="DM Sans" font-weight="900" font-size="${holderSize}" fill="#ffffff">${esc(truncate(holder, 60))}</text>`}
     <text x="40" y="742" font-family="DM Sans" font-weight="500" font-size="10" fill="#ffffff" fill-opacity="0.45">${esc(micro.slice(0, 400))}</text>
 
     <rect x="${STUB_X}" y="0" width="${W - STUB_X}" height="${H}" fill="#FFF8EC"/>
@@ -219,7 +237,7 @@ export function buildTicketSvg(t, s, opts = {}) {
     <text x="1740" y="590" text-anchor="middle" font-family="DM Sans" font-weight="700" font-size="24" letter-spacing="4" fill="#5C6B7A">N° ${serial}</text>
     <text x="1740" y="648" text-anchor="middle" font-family="DM Sans" font-weight="700" font-size="15" letter-spacing="3" fill="#5C6B7A">EMPREINTE</text>
     ${fpRow}
-    <text x="1740" y="722" text-anchor="middle" font-family="DM Sans" font-weight="500" font-size="16" fill="#5C6B7A">Ticket personnel · 1 scan = ${couple ? '2 entrées' : '1 entrée'}</text>
+    <text x="1740" y="722" text-anchor="middle" font-family="DM Sans" font-weight="500" font-size="16" fill="#5C6B7A">${paper ? 'Ticket papier' : 'Ticket personnel'} · 1 scan = ${couple ? '2 entrées' : '1 entrée'}</text>
     <text x="1740" y="744" text-anchor="middle" font-family="DM Sans" font-weight="500" font-size="16" fill="#5C6B7A">Toute copie sera refusée à l'entrée</text>
 
     ${stamp}

@@ -387,3 +387,19 @@ body.scan-body { background: #000; color: #fff; overflow: hidden; height: 100dvh
   .print-area, .print-area * { visibility: visible; }
   .print-area { position: absolute; left: 0; top: 0; width: 100%; }
 }
+
+/* Tickets papier : planche A4, 4 tickets par page, traits de coupe */
+.pill-paper { background: var(--cream); color: #8a5a00; border: 1px solid var(--gold); }
+.row-actions { display: flex; flex-wrap: wrap; gap: 6px; min-width: 220px; }
+.paper-stat { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.print-sheet { display: none; }
+@page { size: A4 portrait; margin: 8mm; }
+@media print {
+  body.printing-sheet { background: #fff; }
+  body.printing-sheet > :not(.print-sheet) { display: none !important; }
+  body.printing-sheet .print-sheet { display: block; }
+  body.printing-sheet .print-sheet, body.printing-sheet .print-sheet * { visibility: visible; }
+  .print-page { display: flex; flex-direction: column; align-items: center; gap: 1.5mm; break-after: page; page-break-after: always; }
+  .print-page:last-child { break-after: auto; page-break-after: auto; }
+  .print-page img { display: block; width: 180mm; height: 68.4mm; outline: 0.25mm dashed #8a8a8a; outline-offset: 0.6mm; }
+}

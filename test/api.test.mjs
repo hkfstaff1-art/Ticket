@@ -345,3 +345,62 @@ test('photo de profil : vrai format vérifié, taille limitée, visible seulemen
   assert.equal((await vendeur.req('DELETE', '/api/me/avatar')).status, 200);
   assert.equal((await vendeur.req('GET', '/api/me')).data.user.avatar_v, null);
 });
+
+test('tickets papier : lot sans nom, hors recette, codes uniques signés, copie refusée, invendus annulables', async () => {
+  const before = (await admin.req('GET', '/api/stats')).data;
+
+  // Droits : seul l'admin génère des lots
+  assert.equal((await vendeur.req('POST', '/api/batches', { type: 'solo', quantity: 3 })).status, 403);
+  assert.equal((await admin.req('POST', '/api/batches', { type: 'solo', quantity: 0 })).status, 400);
+  assert.equal((await admin.req('POST', '/api/batches', { type: 'solo', quantity: 301 })).status, 400);
+
+  const r = await admin.req('POST', '/api/batches', { type: 'couple', quantity: 5, consignee: 'Boutique Chez Maman' });
+  assert.equal(r.status, 201);
+  const { batch, tickets } = r.data;
+  assert.equal(batch.quantity, 5);
+  assert.equal(tickets.length, 5);
+  assert.equal(new Set(tickets.map((t) => t.code)).size, 5, 'chaque ticket a son propre code');
+  assert.equal(new Set(tickets.map((t) => t.qr_payload)).size, 5);
+  for (const t of tickets) {
+    assert.equal(t.kind, 'papier');
+    assert.equal(t.holder_name, '');
+    assert.equal(t.max_entries, 2);
+    assert.equal(t.batch_id, batch.id);
+  }
+
+  // Pas de recette ni de vente comptée ; personnes attendues comptées
+  const after = (await admin.req('GET', '/api/stats')).data;
+  assert.equal(after.totals.revenue, before.totals.revenue);
+  assert.equal(after.totals.tickets, before.totals.tickets);
+  assert.equal(after.totals.persons, before.totals.persons + 10);
+  assert.equal(after.paper.printed - (before.paper?.printed || 0), 5);
+
+  // Au scan : valide, signalé comme papier avec son lot ; une photocopie ne repasse pas
+  const [t1, t2] = tickets;
+  const v = await agent.req('POST', '/api/scan/verify', { payload: t1.qr_payload });
+  assert.equal(v.data.result, 'valid');
+  assert.equal(v.data.ticket.kind, 'papier');
+  assert.equal(v.data.batch.consignee, 'Boutique Chez Maman');
+  assert.equal((await agent.req('POST', '/api/scan/checkin', { ticket_id: t1.id, count: 2 })).status, 200);
+  assert.equal((await agent2.req('POST', '/api/scan/verify', { payload: t1.qr_payload })).data.result, 'used');
+
+  // Nom ajouté après coup (facultatif), paiement non modifiable
+  assert.equal((await vendeur.req('PATCH', `/api/tickets/${t2.id}`, { holder_name: 'Koffi', partner_name: 'Ama' })).status, 200);
+  assert.equal((await vendeur.req('PATCH', `/api/tickets/${t2.id}`, { holder_name: '' })).status, 200);
+  assert.equal((await admin.req('PATCH', `/api/tickets/${t2.id}`, { payment_method: 'mtn_momo', payment_ref: 'X' })).status, 400);
+
+  // Impression tracée, liste filtrable
+  assert.equal((await admin.req('POST', `/api/batches/${batch.id}/printed`)).data.print_count, 1);
+  const list = (await admin.req('GET', `/api/tickets?kind=papier&batch=${batch.id}`)).data.tickets;
+  assert.equal(list.length, 5);
+
+  // Lot rendu ou perdu : les 4 non utilisés sont annulés, le ticket déjà entré ne bouge pas
+  assert.equal((await vendeur.req('POST', `/api/batches/${batch.id}/revoke-unused`, { reason: 'x' })).status, 403);
+  const rv = await admin.req('POST', `/api/batches/${batch.id}/revoke-unused`, { reason: 'Invendus rendus' });
+  assert.equal(rv.data.revoked, 4);
+  assert.equal((await agent.req('POST', '/api/scan/verify', { payload: t2.qr_payload })).data.result, 'revoked');
+  const lots = (await admin.req('GET', '/api/batches')).data.batches;
+  const lot = lots.find((b) => b.id === batch.id);
+  assert.deepEqual([lot.used, lot.revoked, lot.consignee, lot.print_count], [1, 4, 'Boutique Chez Maman', 1]);
+  assert.equal((await vendeur.req('GET', '/api/batches')).status, 403);
+});

@@ -4,7 +4,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,4 +61,18 @@ test('empreinte identique au calcul du serveur (12 couleurs dérivées de sha256
   const svg = buildTicketSvg(ticket('solo'), settings, { mascot });
   const row = [...svg.matchAll(/<rect x="(\d+)" y="664" width="17" height="17" rx="4" fill="(#[0-9A-F]{6})"\/>/g)].map((m) => m[2]);
   assert.deepEqual(row, Array.from({ length: 12 }, (_, i) => palette[fp[i] % 8]));
+});
+
+test('ticket papier : « HKF Staff – » et zone à remplir à la main, QR lisible, aucun nom imprimé', () => {
+  const t = { ...ticket('couple'), kind: 'papier', holder_name: '', partner_name: null };
+  const svg = buildTicketSvg(t, settings, { mascot });
+  assert.ok(svg.includes('HKF Staff –'));
+  assert.ok(svg.includes('stroke-dasharray'));
+  assert.ok(svg.includes('Ticket papier'));
+  assert.ok(!svg.includes('Aïcha'));
+  const r = new Resvg(svg, { font: { fontBuffers: fonts, defaultFontFamily: 'DM Sans' }, fitTo: { mode: 'width', value: 1400 }, background: '#ffffff' });
+  const img = r.render();
+  const q = jsQR(new Uint8ClampedArray(img.pixels), img.width, img.height);
+  assert.equal(q && q.data, t.qr_payload);
+  if (process.env.SESAME_PREVIEW) writeFileSync(process.env.SESAME_PREVIEW, img.asPng());
 });

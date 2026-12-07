@@ -5,11 +5,11 @@ declare(strict_types=1);
 final class Auth
 {
     public const RIGHTS = [
-        'admin' => ['sell', 'scan', 'revoke', 'users', 'settings', 'audit', 'list'],
+        'admin' => ['sell', 'scan', 'revoke', 'users', 'settings', 'audit', 'list', 'paper'],
         'vendeur' => ['sell', 'list'],
         'agent' => ['scan'],
     ];
-    public const ALL_RIGHTS = ['sell', 'scan', 'revoke', 'users', 'settings', 'audit', 'list'];
+    public const ALL_RIGHTS = ['sell', 'scan', 'revoke', 'users', 'settings', 'audit', 'list', 'paper'];
 
     /** @var array{id:int,username:string,display_name:string,role:string}|null */
     public static ?array $user = null;

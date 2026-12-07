@@ -44,6 +44,12 @@ Après la première connexion :
 Sésame s'installe comme une application (menu du navigateur → « Installer l'application », ou sur iPhone : Partager → « Sur l'écran d'accueil »).
 Menu en bas : Accueil · Tickets · **Contrôle** (gros bouton central) · Vendre · Profil. Chaque membre (admin, vendeur, agent) a son profil : photo, nom, identifiant, téléphone, mot de passe (avec bouton afficher / cacher). La page **À propos** affiche la version.
 
+### Tickets papier (vendus hors application)
+
+Pour les commerçants et points de vente : **Tickets papier** → choisir Solo ou Couple, le nombre de tickets, « remis à » → **Générer le lot** → impression 4 tickets par feuille A4 (ou PDF pour l'imprimeur).
+Le ticket porte « Titulaire : **HKF Staff –** » suivi d'une ligne : le vendeur y écrit le nom du client au stylo lors de la vente.
+Ces tickets ne sont **pas comptés dans la recette** (argent encaissé hors application), mais ont la **même sécurité** : code unique signé, une seule entrée par ticket, faux refusés. Un lot d'invendus rendu, perdu ou volé s'annule en un clic (« Annuler les invendus »).
+
 ### Où sont les données ?
 
 Dans une base **SQLite** : un fichier sur le serveur (`~/apps/sesame/storage/sesame.db`) qui contient tickets, équipe et journal. Pas de MySQL à créer : PHP lit et écrit ce fichier directement. Il est sauvegardé automatiquement avant chaque mise à jour (30 dernières copies dans `storage/backups/`).

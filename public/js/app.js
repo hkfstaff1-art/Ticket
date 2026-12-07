@@ -13,7 +13,8 @@ const ACTIONS = {
   'scan.ok': 'Scan : valide', 'scan.deja_utilise': 'Scan : DÉJÀ UTILISÉ', 'scan.faux_ticket': 'Scan : FAUX TICKET',
   'scan.signature_sans_ticket': 'Scan : signature sans ticket', 'scan.code_inconnu': 'Scan : code inconnu', 'scan.qr_inconnu': 'Scan : QR étranger',
   'scan.ticket_annule': 'Scan : ticket annulé', 'entree.validee': 'Entrée validée', 'entree.refusee': 'Entrée refusée (concurrence)',
-  'export.csv': 'Export CSV', 'utilisateur.cree': 'Membre créé', 'utilisateur.modifie': 'Membre modifié',
+  'export.csv': 'Export CSV', 'lot.cree': 'Lot de tickets papier créé', 'lot.modifie': 'Lot papier modifié',
+  'lot.imprime': 'Lot papier imprimé', 'lot.invendus_annules': 'Invendus d’un lot annulés', 'utilisateur.cree': 'Membre créé', 'utilisateur.modifie': 'Membre modifié',
   'utilisateur.mdp_reinitialise': 'Mot de passe réinitialisé', 'cli.mdp_reinitialise': 'Mot de passe réinitialisé (serveur)', 'cli.admin_cree': 'Admin créé (serveur)',
 };
 const ROLE_LABEL = { admin: 'Admin', vendeur: 'Vendeur', agent: 'Agent de contrôle' };
@@ -48,6 +49,7 @@ function renderChrome() {
     ['#/', 'dash', 'Tableau de bord', R.list],
     ['#/vendre', 'plus', 'Nouveau ticket', R.sell],
     ['#/tickets', 'list', 'Tickets', R.list],
+    ['#/papier', 'print', 'Tickets papier', R.paper],
     ['#/equipe', 'team', 'Équipe', R.users],
     ['#/journal', 'log', 'Journal & alertes', R.audit],
     ['#/parametres', 'cog', 'Paramètres', R.settings],
@@ -103,6 +105,7 @@ function route() {
     '#/': [R.list, pageDashboard],
     '#/vendre': [R.sell, pageSell],
     '#/tickets': [R.list, pageTickets],
+    '#/papier': [R.paper, pagePaper],
     '#/equipe': [R.users, pageTeam],
     '#/journal': [R.audit, pageAudit],
     '#/parametres': [R.settings, pageSettings],
@@ -173,7 +176,13 @@ function openModal(html, { small = false } = {}) {
   return modalRoot.querySelector('.modal');
 }
 function escClose(e) { if (e.key === 'Escape') closeModal(); }
-function closeModal() { modalRoot.innerHTML = ''; document.removeEventListener('keydown', escClose); }
+function closeModal() {
+  modalRoot.innerHTML = '';
+  document.removeEventListener('keydown', escClose);
+  // Planche d'impression d'un lot : retirée avec sa fenêtre
+  document.querySelectorAll('.print-sheet').forEach((el) => { el.querySelectorAll('img').forEach((i) => URL.revokeObjectURL(i.src)); el.remove(); });
+  document.body.classList.remove('printing-sheet');
+}
 const modalHead = (title) => `<div class="modal-head"><h2>${title}</h2><button class="close-x" data-close aria-label="Fermer">✕</button></div>`;
 
 /** Affiche une erreur dans le bandeau d'un formulaire. */
@@ -239,11 +248,13 @@ function photoEditor(container, user, endpoint, onChange) {
 
 /** Modale « Modifier le ticket » : corrections de saisie. Le type, le code et le N° sont signés dans le QR : jamais modifiables. */
 function editTicketModal(t, onSaved) {
-  const admin = !!state.rights.revoke;
+  const paper = t.kind === 'papier';
+  const admin = !!state.rights.revoke && !paper;
   const m = openModal(`${modalHead(`Modifier le ticket N° ${fmtSerial(t.serial)}`)}
     <form id="ef"><div id="ef-err" class="alert alert-error hidden"></div>
-      <div class="field"><label for="e-holder">${t.type === 'couple' ? 'Nom de la personne 1' : 'Nom du titulaire'} *</label>
-        <input class="input" id="e-holder" maxlength="50" required value="${h(t.holder_name)}"></div>
+      ${paper ? '<p class="hint muted">Ticket papier : le nom est écrit à la main. Vous pouvez le noter ici si vous le connaissez (facultatif).</p>' : ''}
+      <div class="field"><label for="e-holder">${t.type === 'couple' ? 'Nom de la personne 1' : 'Nom du titulaire'}${paper ? '' : ' *'}</label>
+        <input class="input" id="e-holder" maxlength="50" ${paper ? '' : 'required'} value="${h(t.holder_name)}"></div>
       ${t.type === 'couple' ? `<div class="field"><label for="e-partner">Nom de la personne 2</label>
         <input class="input" id="e-partner" maxlength="50" value="${h(t.partner_name || '')}"></div>` : ''}
       <div class="field"><label for="e-phone">Téléphone (WhatsApp)</label>
@@ -281,7 +292,11 @@ function statusPill(t) {
   return '<span class="pill pill-wait">En attente</span>';
 }
 const typePill = (t) => `<span class="pill pill-${t.type}">${t.type === 'couple' ? 'Couple' : 'Solo'}</span>`;
-const holderOf = (t) => (t.partner_name ? `${t.holder_name} & ${t.partner_name}` : t.holder_name);
+const holderOf = (t) => {
+  const named = t.partner_name ? `${t.holder_name} & ${t.partner_name}` : t.holder_name;
+  return t.kind === 'papier' && !named ? 'Ticket papier (nom à la main)' : named;
+};
+const paperPill = (t) => (t.kind === 'papier' ? ` <span class="pill pill-paper">Papier · lot ${t.batch_id}</span>` : '');
 
 // ------------------------------------------------------------------ Tableau de bord
 async function pageDashboard() {
@@ -305,7 +320,7 @@ async function pageDashboard() {
       ${state.rights.sell ? `<a class="btn btn-green" href="#/vendre">${ICONS.plus} Nouveau ticket</a>` : ''}
     </div>
     <div class="grid grid-4">
-      <div class="card stat"><div class="stat-label">Recette encaissée</div>
+      <div class="card stat"><div class="stat-label">Recette encaissée (application)</div>
         <div class="stat-value">${fmtMoney(T.revenue)}<small>${cur}</small></div>
         <div class="stat-sub">${st.revoked.n ? `${st.revoked.n} ticket(s) annulé(s) non comptés` : 'Tickets valides uniquement'}</div></div>
       <div class="card stat"><div class="stat-label">Tickets vendus</div>
@@ -318,6 +333,10 @@ async function pageDashboard() {
         <div class="stat-value">${T.replayed}</div>
         <div class="stat-sub">Tickets présentés après utilisation</div></div>
     </div>
+    ${st.paper && st.paper.printed ? `<div class="card mt paper-stat"><div><div class="stat-label">Tickets papier (vendus hors application)</div>
+      <div class="stat-value">${st.paper.printed}<small>imprimés</small></div>
+      <div class="stat-sub">${st.paper.used} utilisé(s) à l'entrée · ${st.paper.inside} pers. · non comptés dans la recette</div></div>
+      ${state.rights.paper ? `<a class="btn btn-ghost" href="#/papier">${ICONS.print} Gérer les lots</a>` : ''}</div>` : ''}
     <div class="grid grid-2 mt">
       <div class="card"><h2>Recette par moyen de paiement</h2>${bars(st.by_payment, 'label', 'amount', (r) => `<b>${fmtMoney(r.amount)}</b> ${cur} · ${r.n}`)}</div>
       <div class="card"><h2>Ventes par vendeur</h2>${bars(st.by_seller, 'seller', 'amount', (r) => `<b>${fmtMoney(r.amount)}</b> ${cur} · ${r.n}`)}</div>
@@ -341,6 +360,7 @@ function pageSell() {
   view.innerHTML = `
     <div class="page-head"><div><h1>Nouveau ticket</h1><p>Le client a payé ? Générez son ticket signé et envoyez-le-lui.</p></div></div>
     ${closed ? '<div class="alert alert-warn">Les ventes sont fermées. Un admin peut les rouvrir dans Paramètres.</div>' : ''}
+    ${state.rights.paper ? `<p class="hint muted">Tickets à remettre en main propre, sans nom, vendus hors application (commerçants) ? <a href="#/papier">Générer des tickets papier</a></p>` : ''}
     <div class="sell-layout">
       <form class="card" id="sell" novalidate>
         <div id="sell-err" class="alert alert-error hidden" role="alert"></div>
@@ -488,6 +508,7 @@ async function pageTickets() {
       <div class="toolbar">
         <input class="input" id="q" type="search" placeholder="Nom, code, téléphone, référence, n°…" aria-label="Rechercher">
         <select class="input" id="ft" aria-label="Type"><option value="">Tous types</option><option value="solo">Solo</option><option value="couple">Couple</option></select>
+        <select class="input" id="fk" aria-label="Nature"><option value="">Tous tickets</option><option value="nominatif">Vendus dans l’app</option><option value="papier">Tickets papier</option></select>
         <select class="input" id="fs" aria-label="Statut"><option value="">Tous statuts</option><option value="waiting">En attente</option>
           <option value="entered">Entrés</option><option value="alert">Tentatives de fraude</option><option value="revoked">Annulés</option></select>
       </div>
@@ -495,7 +516,7 @@ async function pageTickets() {
     </div>`;
   let timer;
   const load = async () => {
-    const qs = new URLSearchParams({ q: view.querySelector('#q').value, type: view.querySelector('#ft').value, status: view.querySelector('#fs').value });
+    const qs = new URLSearchParams({ q: view.querySelector('#q').value, type: view.querySelector('#ft').value, status: view.querySelector('#fs').value, kind: view.querySelector('#fk').value });
     const { tickets } = await api('/api/tickets?' + qs);
     view.querySelector('#count').textContent = `${tickets.length} ticket(s)`;
     const tbl = view.querySelector('#tbl');
@@ -504,7 +525,7 @@ async function pageTickets() {
       <tbody>${tickets.map((t, i) => `<tr class="clickable" data-id="${t.id}" tabindex="0">
         <td class="mono">${fmtSerial(t.serial)}</td><td class="code">${h(t.code)}</td>
         <td><b>${h(holderOf(t))}</b><br><span class="muted">${h(t.holder_phone || '')}</span></td>
-        <td>${typePill(t)}</td><td>${h(t.payment_method_label)}<br><span class="muted">${h(t.payment_ref || '')}</span></td>
+        <td>${typePill(t)}${paperPill(t)}</td><td>${h(t.payment_method_label)}<br><span class="muted">${h(t.payment_ref || '')}</span></td>
         <td class="nowrap">${fmtDate(t.created_at)}<br><span class="muted">${h(t.created_by_name)}</span></td>
         <td>${statusPill(t)}${t.replay_attempts ? ` <span class="pill pill-bad" title="Présenté après utilisation">⚠ ${t.replay_attempts}</span>` : ''}</td>
         <td><span data-fp="${i}"></span></td></tr>`).join('')}</tbody></table>`;
@@ -516,6 +537,9 @@ async function pageTickets() {
   };
   view.querySelector('#q').oninput = () => { clearTimeout(timer); timer = setTimeout(load, 250); };
   view.querySelector('#ft').onchange = load;
+  view.querySelector('#fk').onchange = load;
+  const preset = sessionStorage.getItem('sesame-kind');
+  if (preset) { view.querySelector('#fk').value = preset; sessionStorage.removeItem('sesame-kind'); }
   view.querySelector('#fs').onchange = load;
   await load();
 }
@@ -529,7 +553,7 @@ async function ticketDetail(id, onChange) {
       <div><div class="detail-head"><h2 class="detail-h">Informations</h2>${state.rights.sell ? `<button class="btn btn-ghost btn-sm" id="edit-t">${ICONS.edit} Modifier</button>` : ''}</div><dl class="kv">
         <dt>Titulaire</dt><dd><b>${h(holderOf(t))}</b></dd>
         <dt>Téléphone</dt><dd>${h(t.holder_phone || '—')}</dd>
-        <dt>Type</dt><dd>${typePill(t)} ${fmtMoney(t.price)} ${h(state.settings.currency)}</dd>
+        <dt>Type</dt><dd>${typePill(t)}${paperPill(t)} ${fmtMoney(t.price)} ${h(state.settings.currency)}</dd>
         <dt>Paiement</dt><dd>${h(t.payment_method_label)} ${t.payment_ref ? `· <span class="mono">${h(t.payment_ref)}</span>` : ''}</dd>
         <dt>Vendu par</dt><dd>${h(t.created_by_name)} · ${fmtDate(t.created_at)}</dd>
         <dt>Statut</dt><dd>${statusPill(t)} ${t.status === 'revoked' ? `<br><span class="muted">${h(t.revoke_reason)} — ${h(t.revoked_by_name || '')}, ${fmtDate(t.revoked_at)}</span>` : ''}</dd>
@@ -737,6 +761,7 @@ function pageProfile() {
   const me = state.me;
   const R = state.rights;
   const links = [
+    R.paper && ['#/papier', 'print', 'Tickets papier'],
     R.users && ['#/equipe', 'team', 'Équipe'],
     R.audit && ['#/journal', 'log', 'Journal & alertes'],
     R.settings && ['#/parametres', 'cog', 'Paramètres de l’événement'],
@@ -847,4 +872,126 @@ function pageAbout() {
       <dt>Serveur</dt><dd>PHP ${h(a.php)} · base SQLite</dd>
       <dt>Connecté</dt><dd>${h(state.me.display_name)} (${h(ROLE_LABEL[state.me.role])})</dd>
       <dt>Réalisation</dt><dd>HKF Staff</dd></dl></div>`;
+}
+
+// ------------------------------------------------------------------ Tickets papier (non nominatifs, vendus hors application)
+async function pagePaper() {
+  const s = state.settings;
+  const cur = h(s.currency);
+  const closed = s.sales_open !== '1';
+  const { batches } = await api('/api/batches');
+  view.innerHTML = `
+    <div class="page-head"><div><h1>Tickets papier</h1>
+      <p>Tickets sans nom, imprimés en lot et vendus hors application (commerçants, points de vente). Le nom est écrit à la main lors de la vente.</p></div></div>
+    ${closed ? '<div class="alert alert-warn">Les ventes sont fermées : impossible de générer un lot.</div>' : ''}
+    <div class="grid grid-2">
+      <form class="card" id="bf"><h2>Nouveau lot</h2><div id="bf-err" class="alert alert-error hidden"></div>
+        <div class="types">
+          <div class="type-opt"><input type="radio" name="bt" id="b-solo" value="solo" checked><label for="b-solo"><div class="type-name">SOLO</div>
+            <div class="type-price">${fmtMoney(s.price_solo)} <small>${cur}</small></div><div class="type-desc">1 entrée par ticket</div></label></div>
+          <div class="type-opt couple"><input type="radio" name="bt" id="b-couple" value="couple"><label for="b-couple"><div class="type-name">COUPLE</div>
+            <div class="type-price">${fmtMoney(s.price_couple)} <small>${cur}</small></div><div class="type-desc">2 entrées par ticket</div></label></div>
+        </div>
+        <div class="field"><label for="b-qty">Nombre de tickets *</label>
+          <input class="input" id="b-qty" type="number" inputmode="numeric" min="1" max="300" value="20" required>
+          <span class="hint">4 tickets par feuille A4. Chaque ticket a son propre code et son propre QR.</span></div>
+        <div class="field"><label for="b-to">Remis à (commerçant, point de vente)</label>
+          <input class="input" id="b-to" maxlength="60" placeholder="Ex. Boutique Chez Maman, Fidjrossè"></div>
+        <button class="btn btn-green btn-block" ${closed ? 'disabled' : ''}>${ICONS.print} Générer le lot</button>
+      </form>
+      <div class="card"><h2>Comment ça marche</h2><ul class="plain-list">
+        <li>Les tickets portent « Titulaire : <b>${h(s.organizer)} –</b> » suivi d'une ligne : le vendeur y écrit le nom du client au stylo.</li>
+        <li><b>Hors recette</b> : l'argent est encaissé hors application, ces tickets ne sont pas comptés dans la recette.</li>
+        <li><b>Même sécurité</b> : chaque ticket a un code unique signé. Une photocopie ne passe qu'une fois ; un faux est refusé.</li>
+        <li><b>Invendus, lot perdu ou volé</b> : « Annuler les invendus » bloque d'un coup tous les tickets du lot pas encore passés à l'entrée.</li>
+        <li>Chaque impression est inscrite au journal.</li></ul></div>
+    </div>
+    <div class="card mt"><h2>Lots</h2><div class="table-wrap" id="bl"></div></div>`;
+
+  const list = view.querySelector('#bl');
+  list.innerHTML = batches.length ? `<table class="table"><thead><tr><th>Lot</th><th>Type</th><th>Tickets</th><th>Remis à</th><th>Créé</th><th>Utilisés</th><th></th></tr></thead><tbody>
+    ${batches.map((b) => `<tr data-id="${b.id}">
+      <td class="mono nowrap"><b>Lot ${b.id}</b><br><span class="muted">N° ${fmtSerial(b.first_serial)}–${fmtSerial(b.last_serial)}</span></td>
+      <td>${typePill(b)}</td>
+      <td>${b.quantity}${b.revoked ? `<br><span class="pill pill-bad">${b.revoked} annulé(s)</span>` : ''}</td>
+      <td>${h(b.consignee || '—')}</td>
+      <td class="nowrap">${fmtDate(b.created_at)}<br><span class="muted">${h(b.created_by_name)}${b.print_count ? ` · imprimé ${b.print_count}×` : ' · pas encore imprimé'}</span></td>
+      <td>${b.used} / ${b.quantity}</td>
+      <td><div class="row-actions"><button class="btn btn-sm" data-print>${ICONS.print} Imprimer</button>
+        <button class="btn btn-ghost btn-sm" data-edit title="Modifier « Remis à »" aria-label="Modifier « Remis à »">${ICONS.edit}</button>
+        <a class="btn btn-ghost btn-sm" href="#/tickets" data-see>Voir</a>
+        ${b.quantity - b.used - b.revoked > 0 ? '<button class="btn btn-danger btn-sm" data-revoke title="Annuler tous les tickets du lot pas encore passés à l’entrée">Annuler les invendus</button>' : ''}</div></td>
+    </tr>`).join('')}</tbody></table>` : '<div class="empty"><img src="/img/mascotte/09_reflechit.svg" alt="">Aucun lot pour l’instant.</div>';
+
+  view.querySelector('#bf').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button');
+    btn.disabled = true;
+    try {
+      const r = await api('/api/batches', { method: 'POST', body: {
+        type: view.querySelector('input[name=bt]:checked').value,
+        quantity: Number(view.querySelector('#b-qty').value),
+        consignee: view.querySelector('#b-to').value } });
+      toast(`Lot ${r.batch.id} créé : ${r.batch.quantity} tickets`);
+      await pagePaper();
+      printBatch(r.batch, r.tickets);
+    } catch (ex) { formError(view.querySelector('#bf-err'), ex.message); btn.disabled = false; }
+  };
+  list.querySelectorAll('tr[data-id]').forEach((tr) => {
+    const b = batches.find((x) => String(x.id) === tr.dataset.id);
+    tr.querySelector('[data-print]').onclick = async () => {
+      if (b.print_count && !confirm(`Le lot ${b.id} a déjà été imprimé ${b.print_count} fois. Réimprimer met de nouvelles copies en circulation (les mêmes codes : chacun ne passera qu'une fois). Continuer ?`)) return;
+      try { const r = await api(`/api/batches/${b.id}`); printBatch(r.batch, r.tickets); } catch (ex) { toast(ex.message, true); }
+    };
+    tr.querySelector('[data-edit]').onclick = async () => {
+      const to = prompt(`Lot ${b.id} — remis à (commerçant, point de vente) :`, b.consignee || '');
+      if (to === null) return;
+      try { await api(`/api/batches/${b.id}`, { method: 'PATCH', body: { consignee: to } }); pagePaper(); } catch (ex) { toast(ex.message, true); }
+    };
+    tr.querySelector('[data-see]').onclick = (e) => { e.preventDefault(); sessionStorage.setItem('sesame-kind', 'papier'); location.hash = '#/tickets'; };
+    const rv = tr.querySelector('[data-revoke]');
+    if (rv) rv.onclick = async () => {
+      const reason = prompt(`Annuler tous les tickets du lot ${b.id} qui ne sont pas encore passés à l'entrée ?\nIls seront refusés au scan.\n\nMotif (obligatoire) : ex. invendus rendus, lot perdu`);
+      if (!reason) return;
+      try { const r = await api(`/api/batches/${b.id}/revoke-unused`, { method: 'POST', body: { reason } }); toast(`${r.revoked} ticket(s) annulé(s)`); pagePaper(); }
+      catch (ex) { toast(ex.message, true); }
+    };
+  });
+}
+
+/** Planche d'impression : 4 tickets par feuille A4, traits de coupe. Les tickets sont dessinés dans le navigateur. */
+async function printBatch(batch, tickets) {
+  const m = openModal(`${modalHead(`Impression · lot ${batch.id} (${tickets.length} tickets)`)}
+    <p id="pp-status">Préparation des tickets… <b id="pp-n">0</b> / ${tickets.length}</p>
+    <div class="progress"><i id="pp-bar"></i></div>
+    <p class="hint muted mt">Dans la fenêtre d'impression : papier A4, orientation portrait, échelle 100 %, marges par défaut.
+      Pour un PDF à envoyer à l'imprimeur : destination « Enregistrer au format PDF ».</p>
+    <button class="btn btn-block mt" id="pp-go" disabled>${ICONS.print} Imprimer</button>`, { small: true });
+  const sheet = document.createElement('div');
+  sheet.className = 'print-sheet';
+  const bar = m.querySelector('#pp-bar');
+  try {
+    for (let i = 0; i < tickets.length; i++) {
+      if (!document.body.contains(m)) { sheet.querySelectorAll('img').forEach((im) => URL.revokeObjectURL(im.src)); return; } // fenêtre fermée
+      if (i % 4 === 0) sheet.appendChild(Object.assign(document.createElement('div'), { className: 'print-page' }));
+      const url = await renderUrl(tickets[i], 1500);
+      const img = new Image();
+      img.src = url;
+      img.alt = tickets[i].code;
+      sheet.lastChild.appendChild(img);
+      m.querySelector('#pp-n').textContent = String(i + 1);
+      bar.style.width = ((i + 1) / tickets.length) * 100 + '%';
+    }
+  } catch (ex) { m.querySelector('#pp-status').textContent = ex.message; return; }
+  if (!document.body.contains(m)) return;
+  document.body.appendChild(sheet);
+  document.body.classList.add('printing-sheet');
+  m.querySelector('#pp-status').textContent = `${tickets.length} tickets prêts (${Math.ceil(tickets.length / 4)} feuille(s) A4).`;
+  const go = m.querySelector('#pp-go');
+  go.disabled = false;
+  go.onclick = async () => {
+    await Promise.all([...sheet.querySelectorAll('img')].map((img) => (img.decode ? img.decode().catch(() => {}) : null)));
+    api(`/api/batches/${batch.id}/printed`, { method: 'POST' }).catch(() => {});
+    window.print();
+  };
 }
