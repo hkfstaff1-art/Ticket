@@ -12,7 +12,7 @@ final class Db
         'organizer' => 'HKF Staff Group',
         // Modifiables dans « Paramètres » (les tickets se redessinent avec les nouvelles infos).
         'event_date' => 'Samedi 2 janvier 2027',
-        'event_time' => '14h00',
+        'event_time' => 'Dès 14h00',
         'event_place' => 'Plage de Fidjrossè',
         'price_solo' => '3000',
         'price_couple' => '5000',
