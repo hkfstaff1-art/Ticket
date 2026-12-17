@@ -981,7 +981,7 @@ async function pagePaper() {
         </div>
         <div class="field"><label for="b-qty">Nombre de tickets *</label>
           <input class="input" id="b-qty" type="number" inputmode="numeric" min="1" max="300" value="20" required>
-          <span class="hint">Vous téléchargez ensuite un PDF A4 : 6 tickets par page (ex. 100 tickets = 17 pages), tous différents, avec traits de coupe.</span></div>
+          <span class="hint">Vous téléchargez ensuite un PDF A4 : 6 tickets par page (ex. 100 tickets = 17 pages), tous différents, séparés par un espace blanc avec un trait de découpe en pointillés.</span></div>
         <div class="field"><label for="b-to">Remis à (commerçant, point de vente)</label>
           <input class="input" id="b-to" maxlength="60" placeholder="Ex. Boutique Chez Maman, Fidjrossè"></div>
         <button class="btn btn-green btn-block" ${closed ? 'disabled' : ''}>${ICONS.print} Générer le lot</button>
@@ -1083,10 +1083,11 @@ async function batchDetail(id) {
  * posé bord à bord sur la page avec des traits de coupe dans les marges (coupe au massicot). Tout est fait dans le navigateur.
  */
 const SHEET_FORMATS = {
-  // 6 par page : A4 paysage, 2 colonnes × 3 rangées, ticket de 13,8 × 5,2 cm (QR ≈ 2,3 cm)
-  6: { pageW: 297, pageH: 210, cols: 2, rows: 3, tw: 138, px: 1600, label: '6 par page · ticket 13,8 × 5,2 cm (recommandé)' },
-  // 4 par page : A4 portrait, 1 colonne × 4 rangées, ticket de 17,5 × 6,7 cm (QR ≈ 3 cm)
-  4: { pageW: 210, pageH: 297, cols: 1, rows: 4, tw: 175, px: 1900, label: '4 par page · grand ticket 17,5 × 6,7 cm' },
+  // Entre deux tickets : 8 mm de blanc, avec le trait de découpe au milieu (4 mm de marge de chaque côté pour les ciseaux).
+  // 6 par page : A4 paysage, 2 colonnes × 3 rangées, ticket de 13,2 × 5 cm (QR ≈ 2,2 cm)
+  6: { pageW: 297, pageH: 210, cols: 2, rows: 3, tw: 132, gap: 8, px: 1600, label: '6 par page · ticket 13,2 × 5 cm (recommandé)' },
+  // 4 par page : A4 portrait, 1 colonne × 4 rangées, ticket de 16,3 × 6,2 cm (QR ≈ 2,8 cm)
+  4: { pageW: 210, pageH: 297, cols: 1, rows: 4, tw: 163, gap: 8, px: 1900, label: '4 par page · grand ticket 16,3 × 6,2 cm' },
 };
 
 async function printBatch(batch, tickets) {
@@ -1119,7 +1120,7 @@ async function printBatch(batch, tickets) {
       }
       m.querySelector('#pp-status').textContent = 'Assemblage du PDF…';
       const footer = (p, n, first, last) => `${s.event_name} · ${s.organizer} · Lot ${batch.id} · ${typeName} · N° ${fmtSerial(first.serial)} à ${fmtSerial(last.serial)} · page ${p}/${n}` +
-        ' · Imprimer en A4 couleur, taille réelle (100 %) · couper sur les traits';
+        ' · Imprimer en A4 couleur, taille réelle (100 %) · couper sur les pointillés';
       const pdf = buildSheetPdf(images, tickets, fmt, footer);
       const name = `tickets-lot-${batch.id}-${typeName.toLowerCase()}-${tickets.length}.pdf`;
       const url = URL.createObjectURL(pdf);
@@ -1159,10 +1160,10 @@ function buildSheetPdf(images, tickets, fmt, footer) {
   const pt = (mm) => (mm * 72) / 25.4;
   const n = (v) => (Math.round(v * 100) / 100).toString();
   const th = (fmt.tw * images[0].h) / images[0].w;
-  const blockW = fmt.cols * fmt.tw;
-  const blockH = fmt.rows * th;
-  const left = (fmt.pageW - blockW) / 2;
-  const top = (fmt.pageH - blockH) / 2;
+  const g = fmt.gap;
+  // Grille : chaque case = ticket + g ; les traits de découpe passent au milieu des espaces (et à g/2 autour du bloc).
+  const left = (fmt.pageW - fmt.cols * (fmt.tw + g)) / 2;
+  const top = (fmt.pageH - fmt.rows * (th + g)) / 2;
   const perPage = fmt.cols * fmt.rows;
   const pageCount = Math.ceil(images.length / perPage);
   // Texte : Helvetica en WinAnsi (accents français pris en charge)
@@ -1196,6 +1197,7 @@ function buildSheetPdf(images, tickets, fmt, footer) {
   const firstPage = firstImg + images.length;
   const kids = [];
   for (let p = 0; p < pageCount; p++) kids.push(`${firstPage + p * 2} 0 R`);
+  const ZAPF = firstPage + pageCount * 2;
   obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
   obj(2, `<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${pageCount} >>`);
   obj(FONT, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
@@ -1211,34 +1213,36 @@ function buildSheetPdf(images, tickets, fmt, footer) {
     for (let k = 0; k < count; k++) {
       const col = k % fmt.cols;
       const row = Math.floor(k / fmt.cols);
-      const x = pt(left + col * fmt.tw);
-      const y = PH - pt(top + (row + 1) * th);
+      const x = pt(left + g / 2 + col * (fmt.tw + g));
+      const y = PH - pt(top + g / 2 + row * (th + g) + th);
       c += `q ${n(pt(fmt.tw))} 0 0 ${n(pt(th))} ${n(x)} ${n(y)} cm /Im${from + k} Do Q\n`;
     }
-    // Traits de coupe : dans les marges, dans le prolongement de chaque ligne de coupe (2 mm d'écart, 6 mm de long)
+    // Traits de découpe en pointillés, au milieu des espaces blancs, d'un bord à l'autre de la feuille
     const rowsUsed = Math.ceil(count / fmt.cols);
-    const colsUsed = Math.min(count, fmt.cols);
-    const gap = 2, len = 6;
-    c += '0.3 w 0 0 0 RG\n';
-    const bottomY = top + rowsUsed * th;
-    for (let i = 0; i <= colsUsed; i++) {
-      const x = n(pt(left + i * fmt.tw));
-      c += `${x} ${n(PH - pt(top - gap))} m ${x} ${n(PH - pt(top - gap - len))} l S\n`;
-      c += `${x} ${n(PH - pt(bottomY + gap))} m ${x} ${n(PH - pt(bottomY + gap + len))} l S\n`;
-    }
-    const rightX = left + colsUsed * fmt.tw;
+    const yCut = (j) => top + j * (th + g);
+    const xCut = (i) => left + i * (fmt.tw + g);
+    const lastY = rowsUsed === fmt.rows ? fmt.pageH : yCut(rowsUsed);
+    c += '0.6 w 0.35 0.4 0.45 RG [4 2.5] 0 d\n';
+    for (let j = 0; j <= rowsUsed; j++) c += `0 ${n(PH - pt(yCut(j)))} m ${n(PW)} ${n(PH - pt(yCut(j)))} l S\n`;
+    for (let i = 0; i <= fmt.cols; i++) c += `${n(pt(xCut(i)))} ${n(PH)} m ${n(pt(xCut(i)))} ${n(PH - pt(lastY))} l S\n`;
+    c += '[] 0 d\n';
+    // Ciseaux au début de chaque trait horizontal
     for (let j = 0; j <= rowsUsed; j++) {
-      const y = n(PH - pt(top + j * th));
-      c += `${n(pt(left - gap))} ${y} m ${n(pt(left - gap - len))} ${y} l S\n`;
-      c += `${n(pt(rightX + gap))} ${y} m ${n(pt(rightX + gap + len))} ${y} l S\n`;
+      const y = PH - pt(yCut(j));
+      c += `1 1 1 rg ${n(pt(3) - 1)} ${n(y - 5)} 14 10 re f BT /F2 10 Tf 0.35 0.4 0.45 rg ${n(pt(3))} ${n(y - 3.5)} Td (\\042) Tj ET\n`;
     }
+    // Pied de page sur fond blanc (il croise les traits verticaux)
+    const bottomMargin = fmt.pageH - yCut(fmt.rows);
     const text = winAnsi(footer(p + 1, pageCount, tickets[from], tickets[from + count - 1]));
-    c += `BT /F1 7 Tf 0.36 0.42 0.48 rg ${n(pt(left))} ${n(pt(Math.min(6, (fmt.pageH - bottomY) / 2 - 3)))} Td (${text}) Tj ET\n`;
+    const fy = Math.max(2, Math.min(6, bottomMargin / 2 - 1));
+    c += `1 1 1 rg ${n(pt(left) - 2)} ${n(pt(fy) - 2.5)} ${n(text.length * 3.6 + 4)} 10 re f\n`;
+    c += `BT /F1 7 Tf 0.36 0.42 0.48 rg ${n(pt(left))} ${n(pt(fy))} Td (${text}) Tj ET\n`;
     const xobjs = Array.from({ length: count }, (_, k) => `/Im${from + k} ${firstImg + from + k} 0 R`).join(' ');
-    obj(firstPage + p * 2, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(PW)} ${n(PH)}] /Resources << /Font << /F1 ${FONT} 0 R >> /XObject << ${xobjs} >> >> /Contents ${firstPage + p * 2 + 1} 0 R >>`);
+    obj(firstPage + p * 2, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(PW)} ${n(PH)}] /Resources << /Font << /F1 ${FONT} 0 R /F2 ${ZAPF} 0 R >> /XObject << ${xobjs} >> >> /Contents ${firstPage + p * 2 + 1} 0 R >>`);
     obj(firstPage + p * 2 + 1, '<< >>', latin1(c));
   }
-  const total = firstPage + pageCount * 2;
+  obj(ZAPF, '<< /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats >>');
+  const total = ZAPF + 1;
   const xref = size;
   let x = `xref\n0 ${total}\n0000000000 65535 f \n`;
   for (let i = 1; i < total; i++) x += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';

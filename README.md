@@ -48,7 +48,7 @@ Menu en bas : Accueil · Tickets · **Contrôle** (gros bouton central) · Vendr
 
 **QR lu par un appareil photo ordinaire** : le QR est une adresse (`https://billetterie.hkfstaff.com/e#…`). Il ouvre la page publique de l'événement (affiche, infos, lien vidéo réglable dans Paramètres). La partie signée, après « # », n'est jamais envoyée au serveur, et la page ne dit rien du ticket. Seul le scanner de Sésame contrôle les tickets.
 
-Pour les commerçants et points de vente : **Tickets papier** → choisir Solo ou Couple, le nombre de tickets, « remis à » → **Générer le lot** → **Télécharger le PDF** : 6 tickets uniques par page A4 (100 tickets = 17 pages, ou 4 par page en grand format), traits de coupe pour le massicot. On envoie ce PDF à l'imprimeur (A4 couleur, taille réelle 100 %).
+Pour les commerçants et points de vente : **Tickets papier** → choisir Solo ou Couple, le nombre de tickets, « remis à » → **Générer le lot** → **Télécharger le PDF** : 6 tickets uniques par page A4 (100 tickets = 17 pages, ou 4 par page en grand format), 8 mm de blanc entre les tickets avec un trait de découpe en pointillés. On envoie ce PDF à l'imprimeur (A4 couleur, taille réelle 100 %).
 Le ticket porte « Titulaire : **HKF Staff –** » suivi d'une ligne : le vendeur y écrit le nom du client au stylo lors de la vente.
 Ces tickets ne sont **pas comptés dans la recette** (argent encaissé hors application), mais ont la **même sécurité** : code unique signé, une seule entrée par ticket, faux refusés. Un lot d'invendus rendu, perdu ou volé s'annule en un clic (« Annuler les invendus »).
 
