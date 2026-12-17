@@ -981,7 +981,7 @@ async function pagePaper() {
         </div>
         <div class="field"><label for="b-qty">Nombre de tickets *</label>
           <input class="input" id="b-qty" type="number" inputmode="numeric" min="1" max="300" value="20" required>
-          <span class="hint">Vous téléchargez ensuite un PDF A4 : 6 tickets par page (ex. 100 tickets = 17 pages), tous différents, séparés par un espace blanc avec un trait de découpe en pointillés.</span></div>
+          <span class="hint">Vous téléchargez ensuite un PDF A4 : 6 tickets par page (ex. 100 tickets = 17 pages), tous différents, bord à bord, séparés par un trait de découpe en pointillés.</span></div>
         <div class="field"><label for="b-to">Remis à (commerçant, point de vente)</label>
           <input class="input" id="b-to" maxlength="60" placeholder="Ex. Boutique Chez Maman, Fidjrossè"></div>
         <button class="btn btn-green btn-block" ${closed ? 'disabled' : ''}>${ICONS.print} Générer le lot</button>
@@ -1080,14 +1080,15 @@ async function batchDetail(id) {
 
 /**
  * Planches A4 au format PDF, à envoyer à l'imprimeur : chaque ticket du lot est unique (son code, son N°, son QR signé),
- * posé bord à bord sur la page avec des traits de coupe dans les marges (coupe au massicot). Tout est fait dans le navigateur.
+ * posé bord à bord sur la page ; un trait de découpe en pointillés marque le bord de chaque ticket. Tout est fait dans le navigateur.
  */
 const SHEET_FORMATS = {
-  // Entre deux tickets : 8 mm de blanc, avec le trait de découpe au milieu (4 mm de marge de chaque côté pour les ciseaux).
-  // 6 par page : A4 paysage, 2 colonnes × 3 rangées, ticket de 13,2 × 5 cm (QR ≈ 2,2 cm)
-  6: { pageW: 297, pageH: 210, cols: 2, rows: 3, tw: 132, gap: 8, px: 1600, label: '6 par page · ticket 13,2 × 5 cm (recommandé)' },
-  // 4 par page : A4 portrait, 1 colonne × 4 rangées, ticket de 16,3 × 6,2 cm (QR ≈ 2,8 cm)
-  4: { pageW: 210, pageH: 297, cols: 1, rows: 4, tw: 163, gap: 8, px: 1900, label: '4 par page · grand ticket 16,3 × 6,2 cm' },
+  // Tickets bord à bord : le trait de découpe en pointillés est posé exactement sur la limite entre deux tickets
+  // (aucun blanc à recouper). gap > 0 laisserait un espace blanc entre les tickets.
+  // 6 par page : A4 paysage, 2 colonnes × 3 rangées, ticket de 13,8 × 5,2 cm (QR ≈ 2,3 cm)
+  6: { pageW: 297, pageH: 210, cols: 2, rows: 3, tw: 138, gap: 0, px: 1600, label: '6 par page · ticket 13,8 × 5,2 cm (recommandé)' },
+  // 4 par page : A4 portrait, 1 colonne × 4 rangées, ticket de 17,5 × 6,7 cm (QR ≈ 3 cm)
+  4: { pageW: 210, pageH: 297, cols: 1, rows: 4, tw: 175, gap: 0, px: 1900, label: '4 par page · grand ticket 17,5 × 6,7 cm' },
 };
 
 async function printBatch(batch, tickets) {
@@ -1101,7 +1102,7 @@ async function printBatch(batch, tickets) {
     <div id="pp-run" class="hidden"><p id="pp-status">Préparation des tickets… <b id="pp-n">0</b> / ${tickets.length}</p>
       <div class="progress"><i id="pp-bar"></i></div></div>
     <button class="btn btn-green btn-block mt" id="pp-go">${ICONS.download} Télécharger le PDF</button>
-    <p class="hint muted mt">À dire à l'imprimeur : <b>A4, couleur, taille réelle (100 %, sans « ajuster à la page »)</b>, puis couper sur les traits de coupe.
+    <p class="hint muted mt">À dire à l'imprimeur : <b>A4, couleur, taille réelle (100 %, sans « ajuster à la page »)</b>, puis couper sur les <b>pointillés</b> : ils marquent le bord exact de chaque ticket.
       Chaque ticket est unique : n'en photocopiez pas, imprimez le PDF.</p>`, { small: true });
   const go = m.querySelector('#pp-go');
   go.onclick = async () => {
@@ -1217,12 +1218,12 @@ function buildSheetPdf(images, tickets, fmt, footer) {
       const y = PH - pt(top + g / 2 + row * (th + g) + th);
       c += `q ${n(pt(fmt.tw))} 0 0 ${n(pt(th))} ${n(x)} ${n(y)} cm /Im${from + k} Do Q\n`;
     }
-    // Traits de découpe en pointillés, au milieu des espaces blancs, d'un bord à l'autre de la feuille
+    // Traits de découpe en pointillés sur le bord de chaque ticket (limite commune entre deux tickets), d'un bord à l'autre de la feuille
     const rowsUsed = Math.ceil(count / fmt.cols);
     const yCut = (j) => top + j * (th + g);
     const xCut = (i) => left + i * (fmt.tw + g);
     const lastY = rowsUsed === fmt.rows ? fmt.pageH : yCut(rowsUsed);
-    c += '0.6 w 0.35 0.4 0.45 RG [4 2.5] 0 d\n';
+    c += '0.8 w 0.55 0.6 0.65 RG [4 2.5] 0 d\n';
     for (let j = 0; j <= rowsUsed; j++) c += `0 ${n(PH - pt(yCut(j)))} m ${n(PW)} ${n(PH - pt(yCut(j)))} l S\n`;
     for (let i = 0; i <= fmt.cols; i++) c += `${n(pt(xCut(i)))} ${n(PH)} m ${n(pt(xCut(i)))} ${n(PH - pt(lastY))} l S\n`;
     c += '[] 0 d\n';
