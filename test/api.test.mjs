@@ -404,3 +404,23 @@ test('tickets papier : lot sans nom, hors recette, codes uniques signés, copie 
   assert.deepEqual([lot.used, lot.revoked, lot.consignee, lot.print_count], [1, 4, 'Boutique Chez Maman', 1]);
   assert.equal((await vendeur.req('GET', '/api/batches')).status, 403);
 });
+
+test('remise à zéro (serveur) : confirmation exigée, sauvegarde, tickets et lots supprimés, comptes conservés', async () => {
+  const run = (...a) => { try { return { code: 0, out: execFileSync(PHP, [join(ROOT, 'bin/sesame'), ...a], { env, encoding: 'utf8', stdio: 'pipe' }) }; } catch (e) { return { code: e.status, out: String(e.stderr) }; } };
+  const before = (await admin.req('GET', '/api/tickets')).data.tickets.length;
+  assert.ok(before > 0);
+  assert.notEqual(run('reset-data').code, 0); // sans « CONFIRMER » : rien n'est supprimé
+  assert.equal((await admin.req('GET', '/api/tickets')).data.tickets.length, before);
+  const r = run('reset-data', 'CONFIRMER');
+  assert.equal(r.code, 0);
+  assert.match(r.out, /Sauvegarde : .*sesame-avant-remise-a-zero-/);
+  assert.equal((await admin.req('GET', '/api/tickets')).data.tickets.length, 0);
+  assert.equal((await admin.req('GET', '/api/batches')).data.batches.length, 0);
+  assert.equal((await admin.req('GET', '/api/me')).status, 200); // comptes et sessions conservés
+  const audit = (await admin.req('GET', '/api/audit')).data.entries;
+  assert.ok(audit.some((a) => a.action === 'cli.remise_a_zero'));
+  // La numérotation repart de 1
+  const t = await admin.req('POST', '/api/batches', { type: 'solo', quantity: 2 });
+  assert.equal(t.data.batch.id, 1);
+  assert.equal(t.data.tickets[0].serial, 1);
+});

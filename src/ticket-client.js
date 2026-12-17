@@ -42,9 +42,9 @@ function init() {
 }
 
 /** @returns {Promise<Blob>} PNG du ticket */
-async function renderPng(ticket, settings, { width = W, specimen = false } = {}) {
+async function renderPng(ticket, settings, { width = W, specimen = false, print = false } = {}) {
   await init();
-  const svg = buildTicketSvg(ticket, settings, { specimen, mascot });
+  const svg = buildTicketSvg(ticket, settings, { specimen, mascot, print });
   const r = new Resvg(svg, {
     font: { fontBuffers, defaultFontFamily: 'DM Sans', loadSystemFonts: false },
     fitTo: { mode: 'width', value: width },

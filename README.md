@@ -1,6 +1,6 @@
 # Sésame by HKF
 
-**Billetterie infalsifiable pour _La Dernière Vague_, la beach party de fin d'année de HKF Staff — samedi 2 janvier 2027, 16h, plage de Fidjrossè.**
+**Billetterie infalsifiable pour _La Dernière Vague_, la beach party de fin d'année de HKF Staff Group — samedi 2 janvier 2027, 14h, plage de Fidjrossè.**
 
 Sésame génère des tickets signés, les envoie aux clients (WhatsApp, téléchargement, impression) et contrôle l'entrée avec un simple téléphone. **Chaque ticket ne passe qu'une seule fois** : les copies, les captures d'écran partagées et les faux faits sur Photoshop sont refusés.
 
@@ -46,7 +46,7 @@ Menu en bas : Accueil · Tickets · **Contrôle** (gros bouton central) · Vendr
 
 ### Tickets papier (vendus hors application)
 
-Pour les commerçants et points de vente : **Tickets papier** → choisir Solo ou Couple, le nombre de tickets, « remis à » → **Générer le lot** → impression 4 tickets par feuille A4 (ou PDF pour l'imprimeur).
+Pour les commerçants et points de vente : **Tickets papier** → choisir Solo ou Couple, le nombre de tickets, « remis à » → **Générer le lot** → **Télécharger le PDF** : 6 tickets uniques par page A4 (100 tickets = 17 pages, ou 4 par page en grand format), traits de coupe pour le massicot. On envoie ce PDF à l'imprimeur (A4 couleur, taille réelle 100 %).
 Le ticket porte « Titulaire : **HKF Staff –** » suivi d'une ligne : le vendeur y écrit le nom du client au stylo lors de la vente.
 Ces tickets ne sont **pas comptés dans la recette** (argent encaissé hors application), mais ont la **même sécurité** : code unique signé, une seule entrée par ticket, faux refusés. Un lot d'invendus rendu, perdu ou volé s'annule en un clic (« Annuler les invendus »).
 
@@ -84,7 +84,7 @@ npm test                             # 26 tests : copies, faux QR, concurrence, 
 app/                PHP : API, sessions, sécurité, base SQLite, pages
   Security.php      codes, signature Ed25519, mots de passe
   Api.php           toutes les routes
-bin/sesame          outils serveur (migrate, create-admin, reset-password, backup, public-key)
+bin/sesame          outils serveur (migrate, create-admin, reset-password, backup, public-key, reset-data CONFIRMER)
 public/             racine web : index.php, .htaccess, CSS, JS, images, polices
 src/                dessin du ticket (SVG → PNG via resvg WebAssembly, dans le navigateur)
 storage/            base SQLite + clé de signature (jamais publiés, jamais écrasés)

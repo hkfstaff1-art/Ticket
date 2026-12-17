@@ -18,7 +18,7 @@ const require = createRequire(import.meta.url);
 const fonts = readdirSync(join(ROOT, 'public/fonts')).filter((f) => f.endsWith('.ttf')).map((f) => readFileSync(join(ROOT, 'public/fonts', f)));
 const mascot = readFileSync(join(ROOT, 'public/img/mascotte/10_joie.svg'), 'utf8');
 const settings = {
-  event_name: 'La Dernière Vague', event_tagline: "Beach party de fin d'année", organizer: 'HKF Staff',
+  event_name: 'La Dernière Vague', event_tagline: "Beach party de fin d'année", organizer: 'HKF Staff Group',
   event_date: 'Samedi 20 décembre 2026', event_time: 'Dès 14h00', event_place: 'Plage de Fidjrossè', currency: 'FCFA',
 };
 
@@ -63,10 +63,12 @@ test('empreinte identique au calcul du serveur (12 couleurs dérivées de sha256
   assert.deepEqual(row, Array.from({ length: 12 }, (_, i) => palette[fp[i] % 8]));
 });
 
-test('ticket papier : « HKF Staff – » et zone à remplir à la main, QR lisible, aucun nom imprimé', () => {
+test('ticket papier : « HKF Staff Group – » et zone à remplir à la main, QR lisible, aucun nom imprimé', () => {
   const t = { ...ticket('couple'), kind: 'papier', holder_name: '', partner_name: null };
   const svg = buildTicketSvg(t, settings, { mascot });
-  assert.ok(svg.includes('HKF Staff –'));
+  assert.ok(svg.includes('HKF Staff Group –'));
+  assert.ok(svg.includes('HKF STAFF GROUP PRÉSENTE'));
+  assert.ok(buildTicketSvg(t, settings, { mascot, print: true }).includes('rx="0"')); // coins droits pour la coupe
   assert.ok(svg.includes('stroke-dasharray'));
   assert.ok(svg.includes('Ticket papier'));
   assert.ok(!svg.includes('Aïcha'));

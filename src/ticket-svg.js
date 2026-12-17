@@ -98,11 +98,11 @@ function splitTitle(name) {
 }
 
 /**
- * Zone « Titulaire » d'un ticket papier : fond clair (un stylo doit écrire dessus), « HKF Staff – » imprimé,
+ * Zone « Titulaire » d'un ticket papier : fond clair (un stylo doit écrire dessus), « HKF Staff Group – » imprimé,
  * puis une ligne pour le nom écrit à la main au moment de la vente. Si un nom a été saisi ensuite, il est imprimé.
  */
 function paperHolder(s, holder) {
-  const org = String(s.organizer || 'HKF Staff');
+  const org = String(s.organizer || 'HKF Staff Group');
   const orgW = Math.round(org.length * 34 * 0.6) + 40;
   const lineX = 262 + orgW;
   return `<rect x="84" y="646" width="910" height="88" rx="16" fill="#FFF8EC"/>
@@ -116,7 +116,7 @@ function paperHolder(s, holder) {
 /**
  * @param {object} t ticket : code, serial, type, price, holder_name, partner_name, status, qr_payload, fp (hex)
  * @param {object} s paramètres de l'événement
- * @param {{specimen?: boolean, mascot?: string}} opts
+ * @param {{specimen?: boolean, mascot?: string, print?: boolean}} opts (print : coins droits, pour la coupe au massicot)
  */
 export function buildTicketSvg(t, s, opts = {}) {
   const fp = hexToBytes(t.fp);
@@ -128,7 +128,7 @@ export function buildTicketSvg(t, s, opts = {}) {
   const [line1, line2] = splitTitle(s.event_name);
   const l1Size = fit(line1, 104, 860, 0.56);
   const l2Size = fit(line2, 138, 860, 0.58);
-  // Ticket papier (vendu hors application) : pas de nom imprimé, « HKF Staff – » + zone claire pour l'écrire à la main
+  // Ticket papier (vendu hors application) : pas de nom imprimé, « HKF Staff Group – » + zone claire pour l'écrire à la main
   const paper = t.kind === 'papier';
   const holder = couple && t.partner_name ? `${t.holder_name} & ${t.partner_name}` : t.holder_name || '';
   const holderSize = fit(holder, 34, 1000, 0.55);
@@ -159,7 +159,7 @@ export function buildTicketSvg(t, s, opts = {}) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   <defs>
     <mask id="tkShape">
-      <rect width="${W}" height="${H}" rx="38" fill="#fff"/>
+      <rect width="${W}" height="${H}" rx="${opts.print ? 0 : 38}" fill="#fff"/>
       <circle cx="${STUB_X}" cy="0" r="30" fill="#000"/>
       <circle cx="${STUB_X}" cy="${H}" r="30" fill="#000"/>
       ${perf}
@@ -211,7 +211,7 @@ export function buildTicketSvg(t, s, opts = {}) {
     <path d="M1010 ${H} C 1080 650, 1230 630, 1360 640 S ${STUB_X} 660, ${STUB_X} 660 V${H} Z" fill="url(#tkSand)"/>
     ${placeMascot(opts.mascot, 1016, 235, 455, 482)}
 
-    <text x="90" y="100" font-family="DM Sans" font-weight="700" font-size="24" letter-spacing="9" fill="#66BD45">${esc(String(s.organizer || 'HKF Staff').toUpperCase())} PRÉSENTE</text>
+    <text x="90" y="100" font-family="DM Sans" font-weight="700" font-size="24" letter-spacing="9" fill="#66BD45">${esc(String(s.organizer || 'HKF Staff Group').toUpperCase())} PRÉSENTE</text>
     ${line1 ? `<text x="84" y="208" font-family="Fraunces" font-weight="900" font-style="italic" font-size="${l1Size}" fill="#ffffff">${esc(line1)}</text>` : ''}
     <text x="84" y="${line1 ? 326 : 300}" font-family="Fraunces" font-weight="900" font-style="italic" font-size="${l2Size}" fill="url(#tkGold)">${esc(line2)}</text>
     <text x="90" y="410" font-family="DM Sans" font-weight="500" font-size="31" fill="#CFE3F2">${esc(truncate(s.event_tagline, 60))}</text>

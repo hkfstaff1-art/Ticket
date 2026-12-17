@@ -9,6 +9,8 @@ declare(strict_types=1);
  *   php bin/sesame reset-password <identifiant> nouveau mot de passe aléatoire (et réactive le compte)
  *   php bin/sesame public-key               affiche la clé publique de vérification
  *   php bin/sesame backup                   copie cohérente de la base dans storage/backups/
+ *   php bin/sesame reset-data CONFIRMER     remise à zéro avant l'événement : supprime tickets, lots, entrées et journal
+ *                                           (sauvegarde automatique avant ; comptes, photos et paramètres conservés)
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -69,7 +71,36 @@ switch ($cmd) {
         echo "Sauvegarde : $file\n";
         break;
 
+    case 'reset-data':
+        if ($arg !== 'confirmer') {
+            fwrite(STDERR, "Supprime TOUS les tickets, lots, entrées et le journal (comptes et paramètres conservés).\nPour confirmer : php bin/sesame reset-data CONFIRMER\n");
+            exit(1);
+        }
+        $dir = SESAME_DATA . '/backups';
+        if (!is_dir($dir)) {
+            mkdir($dir, 0700, true);
+        }
+        $file = $dir . '/sesame-avant-remise-a-zero-' . gmdate('Ymd-His') . '.db';
+        Db::pdo()->exec('VACUUM INTO ' . Db::pdo()->quote($file));
+        $counts = [];
+        foreach (['tickets', 'batches', 'checkins', 'audit'] as $t) {
+            $counts[$t] = (int) Db::value("SELECT COUNT(*) FROM $t");
+        }
+        Db::pdo()->beginTransaction();
+        foreach (['checkins', 'audit', 'tickets', 'batches', 'rate_limits'] as $t) {
+            Db::pdo()->exec("DELETE FROM $t");
+        }
+        // Numérotation repartant de 1 (N° de ticket, N° de lot)
+        if (Db::value("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'")) {
+            Db::pdo()->exec("DELETE FROM sqlite_sequence WHERE name IN ('tickets', 'batches', 'checkins', 'audit')");
+        }
+        Db::run("INSERT INTO audit(action, level, details) VALUES ('cli.remise_a_zero', 'warn', ?)", [json_encode($counts + ['sauvegarde' => basename($file)])]);
+        Db::pdo()->commit();
+        Db::pdo()->exec('VACUUM');
+        echo "Sauvegarde : $file\nSupprimés : " . json_encode($counts) . "\nRemise à zéro terminée.\n";
+        break;
+
     default:
-        echo "Usage : php bin/sesame migrate | create-admin <id> | reset-password <id> | public-key | backup\n";
+        echo "Usage : php bin/sesame migrate | create-admin <id> | reset-password <id> | public-key | backup | reset-data CONFIRMER\n";
         exit($cmd === '' ? 0 : 1);
 }

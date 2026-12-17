@@ -15,7 +15,7 @@ const ACTIONS = {
   'scan.ticket_annule': 'Scan : ticket annulé', 'entree.validee': 'Entrée validée', 'entree.refusee': 'Entrée refusée (concurrence)',
   'export.csv': 'Export CSV', 'lot.cree': 'Lot de tickets papier créé', 'lot.modifie': 'Lot papier modifié',
   'lot.imprime': 'Lot papier imprimé', 'lot.invendus_annules': 'Invendus d’un lot annulés', 'utilisateur.cree': 'Membre créé', 'utilisateur.modifie': 'Membre modifié',
-  'utilisateur.mdp_reinitialise': 'Mot de passe réinitialisé', 'cli.mdp_reinitialise': 'Mot de passe réinitialisé (serveur)', 'cli.admin_cree': 'Admin créé (serveur)',
+  'utilisateur.mdp_reinitialise': 'Mot de passe réinitialisé', 'cli.mdp_reinitialise': 'Mot de passe réinitialisé (serveur)', 'cli.admin_cree': 'Admin créé (serveur)', 'cli.remise_a_zero': 'Remise à zéro des tickets (serveur)',
 };
 const ROLE_LABEL = { admin: 'Admin', vendeur: 'Vendeur', agent: 'Agent de contrôle' };
 const ROLE_DESC = {
@@ -179,9 +179,6 @@ function escClose(e) { if (e.key === 'Escape') closeModal(); }
 function closeModal() {
   modalRoot.innerHTML = '';
   document.removeEventListener('keydown', escClose);
-  // Planche d'impression d'un lot : retirée avec sa fenêtre
-  document.querySelectorAll('.print-sheet').forEach((el) => { el.querySelectorAll('img').forEach((i) => URL.revokeObjectURL(i.src)); el.remove(); });
-  document.body.classList.remove('printing-sheet');
 }
 const modalHead = (title) => `<div class="modal-head"><h2>${title}</h2><button class="close-x" data-close aria-label="Fermer">✕</button></div>`;
 
@@ -983,7 +980,7 @@ async function pagePaper() {
         </div>
         <div class="field"><label for="b-qty">Nombre de tickets *</label>
           <input class="input" id="b-qty" type="number" inputmode="numeric" min="1" max="300" value="20" required>
-          <span class="hint">4 tickets par feuille A4. Chaque ticket a son propre code et son propre QR.</span></div>
+          <span class="hint">Vous téléchargez ensuite un PDF A4 : 6 tickets par page (ex. 100 tickets = 17 pages), tous différents, avec traits de coupe.</span></div>
         <div class="field"><label for="b-to">Remis à (commerçant, point de vente)</label>
           <input class="input" id="b-to" maxlength="60" placeholder="Ex. Boutique Chez Maman, Fidjrossè"></div>
         <button class="btn btn-green btn-block" ${closed ? 'disabled' : ''}>${ICONS.print} Générer le lot</button>
@@ -993,7 +990,7 @@ async function pagePaper() {
         <li><b>Hors recette</b> : l'argent est encaissé hors application, ces tickets ne sont pas comptés dans la recette.</li>
         <li><b>Même sécurité</b> : chaque ticket a un code unique signé. Une photocopie ne passe qu'une fois ; un faux est refusé.</li>
         <li><b>Invendus, lot perdu ou volé</b> : « Annuler les invendus » bloque d'un coup tous les tickets du lot pas encore passés à l'entrée.</li>
-        <li>Chaque impression est inscrite au journal.</li></ul></div>
+        <li><b>Impression</b> : envoyez le PDF à l’imprimeur (A4 couleur, taille réelle 100 %), il coupe sur les traits. Chaque téléchargement est inscrit au journal.</li></ul></div>
     </div>
     <div class="card mt"><h2>Lots</h2><div class="table-wrap" id="bl"></div></div>`;
 
@@ -1004,9 +1001,9 @@ async function pagePaper() {
       <td>${typePill(b)}</td>
       <td>${b.quantity}${b.revoked ? `<br><span class="pill pill-bad">${b.revoked} annulé(s)</span>` : ''}</td>
       <td>${h(b.consignee || '—')}</td>
-      <td class="nowrap">${fmtDate(b.created_at)}<br><span class="muted">${h(b.created_by_name)}${b.print_count ? ` · imprimé ${b.print_count}×` : ' · pas encore imprimé'}</span></td>
+      <td class="nowrap">${fmtDate(b.created_at)}<br><span class="muted">${h(b.created_by_name)}${b.print_count ? ` · PDF téléchargé ${b.print_count}×` : ' · PDF pas encore téléchargé'}</span></td>
       <td>${b.used} / ${b.quantity}</td>
-      <td><div class="row-actions"><button class="btn btn-sm" data-print>${ICONS.print} Imprimer</button>
+      <td><div class="row-actions"><button class="btn btn-sm" data-print>${ICONS.download} PDF A4</button>
         <button class="btn btn-ghost btn-sm" data-see>${ICONS.eye} Voir les tickets</button>
         <button class="btn btn-ghost btn-sm" data-edit title="Modifier « Remis à »" aria-label="Modifier « Remis à »">${ICONS.edit}</button>
         ${b.quantity - b.used - b.revoked > 0 ? '<button class="btn btn-danger btn-sm" data-revoke title="Annuler tous les tickets du lot pas encore passés à l’entrée">Annuler les invendus</button>' : ''}</div></td>
@@ -1045,9 +1042,9 @@ async function pagePaper() {
 
 /** Réimpression : confirmation dans l'application si le lot a déjà été imprimé. */
 async function reprintBatch(b) {
-  if (b.print_count && !(await confirmDialog(`Réimprimer le lot ${b.id} ?`,
-    `Ce lot a déjà été imprimé ${b.print_count} fois. Réimprimer met de nouvelles copies en circulation (mêmes codes : chacun ne passera qu’une fois à l’entrée).`,
-    { okLabel: 'Réimprimer' }))) return;
+  if (b.print_count && !(await confirmDialog(`Télécharger à nouveau le PDF du lot ${b.id} ?`,
+    `Ce lot a déjà été téléchargé ${b.print_count} fois. Une nouvelle impression met des copies en circulation (mêmes codes : chacun ne passera qu’une fois à l’entrée).`,
+    { okLabel: 'Continuer' }))) return;
   try { const r = await api(`/api/batches/${b.id}`); printBatch(r.batch, r.tickets); } catch (ex) { toast(ex.message, true); }
 }
 
@@ -1067,7 +1064,7 @@ async function batchDetail(id) {
   const { batch: b, tickets } = await api(`/api/batches/${id}`);
   const m = openModal(`${modalHead(`Lot ${b.id} · ${b.quantity} ticket(s) ${b.type === 'couple' ? 'Couple' : 'Solo'}`)}
     <p class="muted">N° ${fmtSerial(b.first_serial)}–${fmtSerial(b.last_serial)} · remis à <b>${h(b.consignee || '—')}</b> · ${b.used} utilisé(s)${b.revoked ? ` · ${b.revoked} annulé(s)` : ''}</p>
-    <div class="btns mt"><button class="btn btn-sm" id="bd-print">${ICONS.print} Imprimer le lot (ou PDF)</button></div>
+    <div class="btns mt"><button class="btn btn-sm" id="bd-print">${ICONS.print} PDF du lot à imprimer</button></div>
     <div class="table-wrap mt" id="bd-list"></div>`);
   m.querySelector('#bd-print').onclick = () => reprintBatch(b);
   const box = m.querySelector('#bd-list');
@@ -1080,39 +1077,171 @@ async function batchDetail(id) {
   });
 }
 
-/** Planche d'impression : 4 tickets par feuille A4, traits de coupe. Les tickets sont dessinés dans le navigateur. */
+/**
+ * Planches A4 au format PDF, à envoyer à l'imprimeur : chaque ticket du lot est unique (son code, son N°, son QR signé),
+ * posé bord à bord sur la page avec des traits de coupe dans les marges (coupe au massicot). Tout est fait dans le navigateur.
+ */
+const SHEET_FORMATS = {
+  // 6 par page : A4 paysage, 2 colonnes × 3 rangées, ticket de 13,8 × 5,2 cm (QR ≈ 2,3 cm)
+  6: { pageW: 297, pageH: 210, cols: 2, rows: 3, tw: 138, px: 1600, label: '6 par page · ticket 13,8 × 5,2 cm (recommandé)' },
+  // 4 par page : A4 portrait, 1 colonne × 4 rangées, ticket de 17,5 × 6,7 cm (QR ≈ 3 cm)
+  4: { pageW: 210, pageH: 297, cols: 1, rows: 4, tw: 175, px: 1900, label: '4 par page · grand ticket 17,5 × 6,7 cm' },
+};
+
 async function printBatch(batch, tickets) {
-  const m = openModal(`${modalHead(`Impression · lot ${batch.id} (${tickets.length} tickets)`)}
-    <p id="pp-status">Préparation des tickets… <b id="pp-n">0</b> / ${tickets.length}</p>
-    <div class="progress"><i id="pp-bar"></i></div>
-    <p class="hint muted mt">Dans la fenêtre d'impression : papier A4, orientation portrait, échelle 100 %, marges par défaut.
-      Pour un PDF à envoyer à l'imprimeur : destination « Enregistrer au format PDF ».</p>
-    <button class="btn btn-block mt" id="pp-go" disabled>${ICONS.print} Imprimer</button>`, { small: true });
-  const sheet = document.createElement('div');
-  sheet.className = 'print-sheet';
-  const bar = m.querySelector('#pp-bar');
-  try {
-    for (let i = 0; i < tickets.length; i++) {
-      if (!document.body.contains(m)) { sheet.querySelectorAll('img').forEach((im) => URL.revokeObjectURL(im.src)); return; } // fenêtre fermée
-      if (i % 4 === 0) sheet.appendChild(Object.assign(document.createElement('div'), { className: 'print-page' }));
-      const url = await renderUrl(tickets[i], 1500);
-      const img = new Image();
-      img.src = url;
-      img.alt = tickets[i].code;
-      sheet.lastChild.appendChild(img);
-      m.querySelector('#pp-n').textContent = String(i + 1);
-      bar.style.width = ((i + 1) / tickets.length) * 100 + '%';
-    }
-  } catch (ex) { m.querySelector('#pp-status').textContent = ex.message; return; }
-  if (!document.body.contains(m)) return;
-  document.body.appendChild(sheet);
-  document.body.classList.add('printing-sheet');
-  m.querySelector('#pp-status').textContent = `${tickets.length} tickets prêts (${Math.ceil(tickets.length / 4)} feuille(s) A4).`;
+  const s = state.settings;
+  const typeName = batch.type === 'couple' ? 'Couple' : 'Solo';
+  const m = openModal(`${modalHead(`PDF à imprimer · lot ${batch.id}`)}
+    <p><b>${tickets.length} tickets ${typeName}</b>, tous différents (N° ${fmtSerial(batch.first_serial)} à ${fmtSerial(batch.last_serial)}).</p>
+    <div class="field"><label>Format sur la feuille A4</label>
+      ${Object.entries(SHEET_FORMATS).sort((x, y) => y[0] - x[0]).map(([k, f], i) => `<label class="radio-line"><input type="radio" name="pf" value="${k}" ${i === 0 ? 'checked' : ''}>
+        <span>${f.label} : <b>${Math.ceil(tickets.length / k)} page(s)</b></span></label>`).join('')}</div>
+    <div id="pp-run" class="hidden"><p id="pp-status">Préparation des tickets… <b id="pp-n">0</b> / ${tickets.length}</p>
+      <div class="progress"><i id="pp-bar"></i></div></div>
+    <button class="btn btn-green btn-block mt" id="pp-go">${ICONS.download} Télécharger le PDF</button>
+    <p class="hint muted mt">À dire à l'imprimeur : <b>A4, couleur, taille réelle (100 %, sans « ajuster à la page »)</b>, puis couper sur les traits de coupe.
+      Chaque ticket est unique : n'en photocopiez pas, imprimez le PDF.</p>`, { small: true });
   const go = m.querySelector('#pp-go');
-  go.disabled = false;
   go.onclick = async () => {
-    await Promise.all([...sheet.querySelectorAll('img')].map((img) => (img.decode ? img.decode().catch(() => {}) : null)));
-    api(`/api/batches/${batch.id}/printed`, { method: 'POST' }).catch(() => {});
-    window.print();
+    const fmt = SHEET_FORMATS[m.querySelector('input[name=pf]:checked').value];
+    go.disabled = true;
+    m.querySelectorAll('input[name=pf]').forEach((r) => (r.disabled = true));
+    m.querySelector('#pp-run').classList.remove('hidden');
+    const bar = m.querySelector('#pp-bar');
+    try {
+      const images = [];
+      for (let i = 0; i < tickets.length; i++) {
+        if (!document.body.contains(m)) return; // fenêtre fermée : on arrête
+        images.push(await ticketJpeg(tickets[i], fmt.px));
+        m.querySelector('#pp-n').textContent = String(i + 1);
+        bar.style.width = ((i + 1) / tickets.length) * 100 + '%';
+      }
+      m.querySelector('#pp-status').textContent = 'Assemblage du PDF…';
+      const footer = (p, n, first, last) => `${s.event_name} · ${s.organizer} · Lot ${batch.id} · ${typeName} · N° ${fmtSerial(first.serial)} à ${fmtSerial(last.serial)} · page ${p}/${n}` +
+        ' · Imprimer en A4 couleur, taille réelle (100 %) · couper sur les traits';
+      const pdf = buildSheetPdf(images, tickets, fmt, footer);
+      const name = `tickets-lot-${batch.id}-${typeName.toLowerCase()}-${tickets.length}.pdf`;
+      const url = URL.createObjectURL(pdf);
+      const a = document.createElement('a');
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      api(`/api/batches/${batch.id}/printed`, { method: 'POST' }).catch(() => {});
+      m.querySelector('#pp-status').innerHTML = `<b>PDF téléchargé</b> : ${h(name)} (${Math.ceil(tickets.length / (fmt.cols * fmt.rows))} page(s), ${(pdf.size / 1048576).toFixed(1)} Mo).
+        Envoyez ce fichier à l'imprimeur.`;
+      go.disabled = false;
+      go.innerHTML = `${ICONS.download} Télécharger à nouveau`;
+    } catch (ex) { m.querySelector('#pp-status').textContent = ex.message; go.disabled = false; }
   };
 }
+
+/** Ticket en JPEG (coins droits pour la coupe) : { bytes, w, h }. */
+async function ticketJpeg(t, width) {
+  const png = await window.SesameTicket.renderPng(t, state.settings, { width, print: true });
+  const bmp = await createImageBitmap(png);
+  const canvas = document.createElement('canvas');
+  canvas.width = bmp.width; canvas.height = bmp.height;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bmp, 0, 0);
+  bmp.close?.();
+  const jpg = await new Promise((ok, ko) => canvas.toBlob((b) => (b ? ok(b) : ko(new Error('Conversion de l’image impossible'))), 'image/jpeg', 0.86));
+  return { bytes: new Uint8Array(await jpg.arrayBuffer()), w: canvas.width, h: canvas.height };
+}
+
+/**
+ * Petit générateur PDF (sans bibliothèque) : images JPEG posées en grille, traits de coupe, pied de page.
+ * Unités PDF : points (1 mm = 72 / 25,4 pt), origine en bas à gauche.
+ */
+function buildSheetPdf(images, tickets, fmt, footer) {
+  const pt = (mm) => (mm * 72) / 25.4;
+  const n = (v) => (Math.round(v * 100) / 100).toString();
+  const th = (fmt.tw * images[0].h) / images[0].w;
+  const blockW = fmt.cols * fmt.tw;
+  const blockH = fmt.rows * th;
+  const left = (fmt.pageW - blockW) / 2;
+  const top = (fmt.pageH - blockH) / 2;
+  const perPage = fmt.cols * fmt.rows;
+  const pageCount = Math.ceil(images.length / perPage);
+  // Texte : Helvetica en WinAnsi (accents français pris en charge)
+  const winAnsi = (str) => {
+    let out = '';
+    for (const ch of String(str).replace(/[–—]/g, '-').replace(/[’‘]/g, "'")) {
+      const c = ch.codePointAt(0);
+      const b = c < 128 || (c >= 160 && c < 256) ? c : 63;
+      out += b === 40 || b === 41 || b === 92 ? '\\' + String.fromCharCode(b) : String.fromCharCode(b);
+    }
+    return out;
+  };
+  const latin1 = (str) => { const u = new Uint8Array(str.length); for (let i = 0; i < str.length; i++) u[i] = str.charCodeAt(i) & 255; return u; };
+
+  const parts = [];
+  const offsets = [];
+  let size = 0;
+  const push = (x) => { const u = typeof x === 'string' ? latin1(x) : x; parts.push(u); size += u.length; };
+  const obj = (id, body, stream) => {
+    offsets[id] = size;
+    if (stream) {
+      push(`${id} 0 obj\n${body.replace('>>', `/Length ${stream.length} >>`)}\nstream\n`);
+      push(stream);
+      push('\nendstream\nendobj\n');
+    } else push(`${id} 0 obj\n${body}\nendobj\n`);
+  };
+
+  push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  const FONT = 3;
+  const firstImg = 4;
+  const firstPage = firstImg + images.length;
+  const kids = [];
+  for (let p = 0; p < pageCount; p++) kids.push(`${firstPage + p * 2} 0 R`);
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, `<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${pageCount} >>`);
+  obj(FONT, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  images.forEach((im, i) => obj(firstImg + i,
+    `<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode >>`, im.bytes));
+
+  const PW = pt(fmt.pageW);
+  const PH = pt(fmt.pageH);
+  for (let p = 0; p < pageCount; p++) {
+    const from = p * perPage;
+    const count = Math.min(perPage, images.length - from);
+    let c = '';
+    for (let k = 0; k < count; k++) {
+      const col = k % fmt.cols;
+      const row = Math.floor(k / fmt.cols);
+      const x = pt(left + col * fmt.tw);
+      const y = PH - pt(top + (row + 1) * th);
+      c += `q ${n(pt(fmt.tw))} 0 0 ${n(pt(th))} ${n(x)} ${n(y)} cm /Im${from + k} Do Q\n`;
+    }
+    // Traits de coupe : dans les marges, dans le prolongement de chaque ligne de coupe (2 mm d'écart, 6 mm de long)
+    const rowsUsed = Math.ceil(count / fmt.cols);
+    const colsUsed = Math.min(count, fmt.cols);
+    const gap = 2, len = 6;
+    c += '0.3 w 0 0 0 RG\n';
+    const bottomY = top + rowsUsed * th;
+    for (let i = 0; i <= colsUsed; i++) {
+      const x = n(pt(left + i * fmt.tw));
+      c += `${x} ${n(PH - pt(top - gap))} m ${x} ${n(PH - pt(top - gap - len))} l S\n`;
+      c += `${x} ${n(PH - pt(bottomY + gap))} m ${x} ${n(PH - pt(bottomY + gap + len))} l S\n`;
+    }
+    const rightX = left + colsUsed * fmt.tw;
+    for (let j = 0; j <= rowsUsed; j++) {
+      const y = n(PH - pt(top + j * th));
+      c += `${n(pt(left - gap))} ${y} m ${n(pt(left - gap - len))} ${y} l S\n`;
+      c += `${n(pt(rightX + gap))} ${y} m ${n(pt(rightX + gap + len))} ${y} l S\n`;
+    }
+    const text = winAnsi(footer(p + 1, pageCount, tickets[from], tickets[from + count - 1]));
+    c += `BT /F1 7 Tf 0.36 0.42 0.48 rg ${n(pt(left))} ${n(pt(Math.min(6, (fmt.pageH - bottomY) / 2 - 3)))} Td (${text}) Tj ET\n`;
+    const xobjs = Array.from({ length: count }, (_, k) => `/Im${from + k} ${firstImg + from + k} 0 R`).join(' ');
+    obj(firstPage + p * 2, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(PW)} ${n(PH)}] /Resources << /Font << /F1 ${FONT} 0 R >> /XObject << ${xobjs} >> >> /Contents ${firstPage + p * 2 + 1} 0 R >>`);
+    obj(firstPage + p * 2 + 1, '<< >>', latin1(c));
+  }
+  const total = firstPage + pageCount * 2;
+  const xref = size;
+  let x = `xref\n0 ${total}\n0000000000 65535 f \n`;
+  for (let i = 1; i < total; i++) x += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+  push(x + `trailer\n<< /Size ${total} /Root 1 0 R /Info << /Title (${winAnsi('Tickets ' + state.settings.event_name)}) /Producer (Sesame by HKF Staff) >> >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts, { type: 'application/pdf' });
+}
+
