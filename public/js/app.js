@@ -812,6 +812,7 @@ function pageSettings() {
         ${f('event_place', 'Lieu')}
         <div class="row">${f('price_solo', 'Prix SOLO', '', 'number')}${f('price_couple', 'Prix COUPLE', '', 'number')}</div>
         ${f('currency', 'Devise')}
+        ${f('promo_url', 'Lien de la vidéo (TikTok, Instagram…)', 'Quelqu’un qui scanne un ticket avec l’appareil photo de son téléphone arrive sur <a href="/e" target="_blank" rel="noopener">la page de l’événement</a> (affiche + ce lien). Seul le scanner de Sésame contrôle le ticket.', 'url')}
         <div class="field"><label><input type="checkbox" id="s-sales_open" ${s.sales_open === '1' ? 'checked' : ''}> Ventes ouvertes</label>
           <span class="hint">Décochez pour bloquer la génération de nouveaux tickets (le contrôle d'entrée reste actif).</span></div>
         <button class="btn btn-block">Enregistrer</button>
@@ -826,7 +827,7 @@ function pageSettings() {
   view.querySelector('#sf').onsubmit = async (e) => {
     e.preventDefault();
     const body = {};
-    for (const k of ['event_name', 'event_tagline', 'organizer', 'event_date', 'event_time', 'event_place', 'currency']) body[k] = view.querySelector('#s-' + k).value;
+    for (const k of ['event_name', 'event_tagline', 'organizer', 'event_date', 'event_time', 'event_place', 'currency', 'promo_url']) body[k] = view.querySelector('#s-' + k).value;
     body.price_solo = Number(view.querySelector('#s-price_solo').value);
     body.price_couple = Number(view.querySelector('#s-price_couple').value);
     body.sales_open = view.querySelector('#s-sales_open').checked;

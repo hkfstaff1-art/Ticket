@@ -18,6 +18,8 @@ final class Db
         'price_couple' => '5000',
         'currency' => 'FCFA',
         'sales_open' => '1',
+        // Page publique (QR lu par un appareil photo ordinaire) : lien d'une vidéo TikTok / Instagram de l'événement
+        'promo_url' => '',
     ];
 
     public static function pdo(): PDO
@@ -38,7 +40,7 @@ final class Db
         return $pdo;
     }
 
-    private const SCHEMA_VERSION = 4;
+    private const SCHEMA_VERSION = 5;
 
     public static function migrate(bool $force = false): void
     {

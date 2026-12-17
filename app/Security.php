@@ -181,12 +181,38 @@ final class Security
     }
 
     /**
-     * Analyse et vérifie un QR scanné.
+     * Contenu réellement imprimé dans le QR : une adresse web. Lu par un appareil photo ordinaire, il ouvre la page
+     * publique de l'événement (affiche, vidéo). Les données signées sont après « # » : le navigateur ne les envoie
+     * jamais au serveur, et la page publique ne dit rien du ticket (ni valide, ni utilisé). Seul le scanner de
+     * l'application lit la partie signée et contrôle le ticket.
+     */
+    public static function qrContent(array $t): string
+    {
+        return self::publicUrl() . '/e#' . self::qrPayload($t);
+    }
+
+    public static function publicUrl(): string
+    {
+        $url = env('PUBLIC_URL');
+        if ($url) {
+            return rtrim($url, '/');
+        }
+        $https = (($_SERVER['HTTPS'] ?? '') !== '' && $_SERVER['HTTPS'] !== 'off') || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
+        $host = preg_replace('/[^A-Za-z0-9.:-]/', '', (string) ($_SERVER['HTTP_HOST'] ?? 'localhost'));
+        return ($https ? 'https' : 'http') . '://' . $host;
+    }
+
+    /**
+     * Analyse et vérifie un QR scanné (ancien format « HKF1.… » ou adresse « https://…/e#HKF1.… »).
      * @return array{ok:bool,reason?:string,code?:string,serial?:int,type?:string}
      */
     public static function verifyPayload(string $payload): array
     {
-        $parts = explode('.', trim($payload));
+        $payload = trim($payload);
+        if (preg_match('~^https?://[^#\s]{1,200}#(HKF\d\..+)$~', $payload, $m)) {
+            $payload = $m[1];
+        }
+        $parts = explode('.', $payload);
         if (count($parts) !== 5 || $parts[0] !== self::PAYLOAD_VERSION) {
             return ['ok' => false, 'reason' => 'format'];
         }

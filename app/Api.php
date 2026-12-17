@@ -285,6 +285,13 @@ final class Api
                 $changes[$k] = (string) $n;
             }
         }
+        if (array_key_exists('promo_url', $body)) {
+            $u = Http::str($body['promo_url'], 300, false, 'Lien de la vidéo');
+            if ($u !== '' && (!preg_match('~^https://[^\s<>"]+$~', $u) || !filter_var($u, FILTER_VALIDATE_URL))) {
+                throw new HttpError(400, 'Lien de la vidéo : collez une adresse complète qui commence par https://');
+            }
+            $changes['promo_url'] = $u;
+        }
         if (array_key_exists('sales_open', $body)) {
             $changes['sales_open'] = $body['sales_open'] ? '1' : '0';
         }
@@ -319,7 +326,7 @@ final class Api
             'payment_ref' => $t['payment_ref'], 'note' => $t['note'],
             'created_by_name' => $t['created_by_name'] ?? null, 'revoked_by_name' => $t['revoked_by_name'] ?? null,
             // Données nécessaires au dessin du ticket (fait dans le navigateur)
-            'qr_payload' => Security::qrPayload($t), 'fp' => Security::fingerprintHex($t['code']),
+            'qr_payload' => Security::qrContent($t), 'fp' => Security::fingerprintHex($t['code']),
         ];
     }
 

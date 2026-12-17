@@ -78,3 +78,13 @@ test('ticket papier : « HKF Staff Group – » et zone à remplir à la main, Q
   assert.equal(q && q.data, t.qr_payload);
   if (process.env.SESAME_PREVIEW) writeFileSync(process.env.SESAME_PREVIEW, img.asPng());
 });
+
+test('QR en adresse web (page publique + données signées) lisible à la taille imprimée : 13,8 cm à 150 dpi', () => {
+  const t = { ...ticket('couple'), kind: 'papier', holder_name: '' };
+  t.qr_payload = `https://billetterie.hkfstaff.com/e#${t.qr_payload}`;
+  const svg = buildTicketSvg(t, settings, { mascot, print: true });
+  const r = new Resvg(svg, { font: { fontBuffers: fonts, defaultFontFamily: 'DM Sans' }, fitTo: { mode: 'width', value: 815 }, background: '#ffffff' });
+  const img = r.render();
+  const q = jsQR(new Uint8ClampedArray(img.pixels), img.width, img.height);
+  assert.equal(q && q.data, t.qr_payload);
+});

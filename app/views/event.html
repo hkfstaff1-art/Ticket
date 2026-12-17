@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#002946">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{{event_name}} — {{organizer}}</title>
+  <meta property="og:title" content="{{event_name}} — {{event_date}}, {{event_time}}">
+  <meta property="og:description" content="{{event_tagline}} · {{event_place}}">
+  <meta property="og:image" content="/img/affiche.jpg">
+  <link rel="icon" href="/img/logo-sesame.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="{{css}}">
+</head>
+<body class="event-page">
+  <main class="event">
+    <img class="event-poster" src="/img/affiche.jpg" alt="Affiche : {{event_name}}, {{event_date}}, {{event_time}}, {{event_place}}" width="720" height="846">
+    <section class="event-card">
+      <p class="event-kicker">{{organizer}} vous présente</p>
+      <h1>{{event_name}}</h1>
+      <p class="muted">{{event_tagline}}</p>
+      <dl class="event-facts">
+        <div><dt>Date</dt><dd>{{event_date}}</dd></div>
+        <div><dt>Heure</dt><dd>{{event_time}}</dd></div>
+        <div><dt>Lieu</dt><dd>{{event_place}}</dd></div>
+        <div><dt>Entrée</dt><dd>Solo {{price_solo}} {{currency}} · Couple {{price_couple}} {{currency}}</dd></div>
+      </dl>
+      {{promo}}
+      <div class="event-note">
+        <b>Vous avez scanné un billet d'entrée.</b>
+        Il sera contrôlé à l'entrée par l'équipe avec son application : un billet ne laisse entrer qu'une seule fois.
+        Gardez-le pour vous, ne le partagez pas et ne le publiez pas.
+      </div>
+    </section>
+  </main>
+</body>
+</html>

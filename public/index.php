@@ -52,6 +52,25 @@ try {
         '/connexion' => $page('login'),
         '/app' => Auth::$user ? $page('app') : Http::redirect('/connexion'),
         '/scan' => Auth::$user ? $page('scan') : Http::redirect('/connexion'),
+        '/e' => (function () {
+            // Page publique ouverte par un QR lu avec un appareil photo ordinaire : l'événement, jamais le ticket.
+            $s = Db::settings();
+            $e = static fn (string $k) => htmlspecialchars((string) ($s[$k] ?? ''), ENT_QUOTES, 'UTF-8');
+            $money = static fn (string $k) => number_format((int) ($s[$k] ?? 0), 0, ',', '.');
+            $promo = (string) ($s['promo_url'] ?? '');
+            header('Content-Type: text/html; charset=utf-8');
+            header('Cache-Control: no-store');
+            header('X-Robots-Tag: noindex');
+            echo strtr((string) file_get_contents(dirname(__DIR__) . '/app/views/event.html'), [
+                '{{event_name}}' => $e('event_name'), '{{event_tagline}}' => $e('event_tagline'), '{{organizer}}' => $e('organizer'),
+                '{{event_date}}' => $e('event_date'), '{{event_time}}' => $e('event_time'), '{{event_place}}' => $e('event_place'),
+                '{{price_solo}}' => $money('price_solo'), '{{price_couple}}' => $money('price_couple'), '{{currency}}' => $e('currency'),
+                '{{promo}}' => $promo === '' ? '' : '<a class="btn btn-green btn-block" href="' . htmlspecialchars($promo, ENT_QUOTES, 'UTF-8')
+                    . '" rel="noopener noreferrer">▶ Voir la vidéo de l\'événement</a>',
+                '{{css}}' => '/css/sesame.css?v=' . substr(md5((string) @filemtime(__DIR__ . '/css/sesame.css')), 0, 10),
+            ]);
+            exit;
+        })(),
         default => (function () {
             http_response_code(404);
             header('Content-Type: text/plain; charset=utf-8');

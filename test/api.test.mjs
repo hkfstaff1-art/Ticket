@@ -121,7 +121,8 @@ test('vente solo : prix, code unique, données de rendu', async () => {
   assert.equal(t.price, 3000);
   assert.match(t.code, /^DV-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
   assert.equal(t.holder_phone, '0197000000');
-  assert.match(t.qr_payload, new RegExp(`^HKF1\\.${t.code}\\.${t.serial}\\.S\\.[A-Za-z0-9_-]{86}$`));
+  // QR = adresse de la page publique ; les données signées sont après « # » (jamais envoyées au serveur par un navigateur)
+  assert.match(t.qr_payload, new RegExp(`^${BASE.replace(/\./g, '\\.')}/e#HKF1\\.${t.code}\\.${t.serial}\\.S\\.[A-Za-z0-9_-]{86}$`));
   assert.match(t.fp, /^[0-9a-f]{64}$/);
   assert.equal(t.fingerprint.length, 12);
 });
@@ -129,7 +130,7 @@ test('vente solo : prix, code unique, données de rendu', async () => {
 test('la signature est un Ed25519 standard vérifiable avec la clé publique', async () => {
   const { data } = await sell({ holder_name: 'Verif' });
   const pem = execFileSync(PHP, ['bin/sesame', 'public-key'], { cwd: ROOT, env, encoding: 'utf8' });
-  const [, code, serial, tc, sig] = data.ticket.qr_payload.split('.');
+  const [, code, serial, tc, sig] = data.ticket.qr_payload.split('#')[1].split('.');
   const ok = crypto.verify(null, Buffer.from(`sesame|HKF1|${code}|${serial}|${tc}`), crypto.createPublicKey(pem), Buffer.from(sig, 'base64url'));
   assert.ok(ok);
 });
@@ -187,10 +188,12 @@ test('ticket couple : 2 entrées max, en une ou deux fois', async () => {
 
 test('faux tickets : QR modifié, signature inventée, autre clé, QR étranger, code deviné', async () => {
   const { data } = await sell({ holder_name: 'Vrai' });
-  const parts = data.ticket.qr_payload.split('.');
+  const parts = data.ticket.qr_payload.split('#')[1].split('.');
   const verify = async (payload) => (await agent.req('POST', '/api/scan/verify', { payload })).data.result;
 
   assert.equal(await verify([parts[0], parts[1], parts[2], 'C', parts[4]].join('.')), 'forged', 'SOLO transformé en COUPLE');
+  assert.equal(await verify(`${BASE}/e#` + [parts[0], parts[1], parts[2], 'C', parts[4]].join('.')), 'forged', 'idem dans l’adresse');
+  assert.equal(await verify('https://exemple.com/e#HKF1.bidon'), 'invalid');
   assert.equal(await verify(['HKF1', 'DV-ABCD-EFGH', '999', 'S', crypto.randomBytes(64).toString('base64url')].join('.')), 'forged');
 
   const { privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -423,4 +426,19 @@ test('remise à zéro (serveur) : confirmation exigée, sauvegarde, tickets et l
   const t = await admin.req('POST', '/api/batches', { type: 'solo', quantity: 2 });
   assert.equal(t.data.batch.id, 1);
   assert.equal(t.data.tickets[0].serial, 1);
+});
+
+test('page publique /e : affiche et infos de l’événement, sans connexion, sans rien révéler du ticket', async () => {
+  const anon = new Client();
+  await admin.req('PUT', '/api/settings', { promo_url: 'https://www.tiktok.com/@hkfstaff/video/123' });
+  const r = await anon.req('GET', '/e');
+  assert.equal(r.status, 200);
+  assert.match(r.data, /affiche\.jpg/);
+  assert.match(r.data, /href="https:\/\/www\.tiktok\.com\/@hkfstaff\/video\/123"/);
+  assert.match(r.data, /billet d'entrée/);
+  assert.doesNotMatch(r.data, /DV-[0-9A-Z]{4}-[0-9A-Z]{4}/);
+  assert.equal((await admin.req('PUT', '/api/settings', { promo_url: 'javascript:alert(1)' })).status, 400);
+  assert.equal((await admin.req('PUT', '/api/settings', { promo_url: 'https://x.com/"><script>' })).status, 400);
+  await admin.req('PUT', '/api/settings', { promo_url: '' });
+  assert.doesNotMatch((await anon.req('GET', '/e')).data, /Voir la vidéo/);
 });
