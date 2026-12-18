@@ -1,7 +1,7 @@
 {
   "name": "Sésame by HKF",
   "short_name": "Sésame",
-  "description": "Billetterie sécurisée HKF Staff : vente, envoi et contrôle des tickets.",
+  "description": "Billetterie sécurisée HKF Staff Group : vente, envoi et contrôle des tickets.",
   "lang": "fr",
   "id": "/",
   "start_url": "/app",

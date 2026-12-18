@@ -448,7 +448,7 @@ final class Api
 
     /**
      * Génère un lot de tickets papier : chacun a son propre code et sa propre signature (une photocopie ne passe qu'une fois),
-     * sans nom (« HKF Staff – » + ligne à remplir à la main) et sans encaissement dans l'application.
+     * sans nom (« HKF Staff Group – » + ligne à remplir à la main) et sans encaissement dans l'application.
      */
     private static function createBatch(): array
     {

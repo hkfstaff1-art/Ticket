@@ -936,7 +936,7 @@ function pageAbout() {
   const s = state.settings;
   view.innerHTML = `
     <div class="card"><div class="about-hero"><img src="/img/logo-sesame.svg" alt="">
-      <div><div class="brand-name">Sésame</div><div class="muted">by HKF Staff — billetterie sécurisée</div>
+      <div><div class="brand-name">Sésame</div><div class="muted">by HKF Staff Group — billetterie sécurisée</div>
       <p class="mt"><span class="version-tag">Version ${h(a.version)}</span> <span class="muted">du ${h(fmtDate(a.released + 'T12:00:00Z', false))}</span></p></div></div></div>
     <div class="grid grid-2 mt">
       <div class="card"><h2>L’événement</h2><dl class="kv">
@@ -958,7 +958,7 @@ function pageAbout() {
       <dt>Application</dt><dd>${h(a.name)} ${h(a.version)}</dd>
       <dt>Serveur</dt><dd>PHP ${h(a.php)} · base SQLite</dd>
       <dt>Connecté</dt><dd>${h(state.me.display_name)} (${h(ROLE_LABEL[state.me.role])})</dd>
-      <dt>Réalisation</dt><dd>HKF Staff</dd></dl></div>`;
+      <dt>Réalisation</dt><dd>HKF Staff Group</dd></dl></div>`;
 }
 
 // ------------------------------------------------------------------ Tickets papier (non nominatifs, vendus hors application)
@@ -1247,7 +1247,7 @@ function buildSheetPdf(images, tickets, fmt, footer) {
   const xref = size;
   let x = `xref\n0 ${total}\n0000000000 65535 f \n`;
   for (let i = 1; i < total; i++) x += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
-  push(x + `trailer\n<< /Size ${total} /Root 1 0 R /Info << /Title (${winAnsi('Tickets ' + state.settings.event_name)}) /Producer (Sesame by HKF Staff) >> >>\nstartxref\n${xref}\n%%EOF\n`);
+  push(x + `trailer\n<< /Size ${total} /Root 1 0 R /Info << /Title (${winAnsi('Tickets ' + state.settings.event_name)}) /Producer (Sesame by HKF Staff Group) >> >>\nstartxref\n${xref}\n%%EOF\n`);
   return new Blob(parts, { type: 'application/pdf' });
 }
 
